@@ -1,0 +1,24 @@
+# DevEco Studio and Hvigor
+.idea/
+.hvigor/
+.preview/
+**/build/
+**/oh_modules/
+**/node_modules/
+local.properties
+*.iml
+*.log
+
+# Packages, credentials, and developer data
+*.hap
+*.hsp
+*.app
+*.p12
+*.jks
+*.pem
+*.p7b
+*.key
+*.cer
+.env
+.env.*
+emulator/
