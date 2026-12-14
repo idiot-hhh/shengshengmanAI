@@ -1,4 +1,4 @@
-import { AnalysisResult, analyzeImportedRecording, analyzeScore, decodeWav } from './AudioAnalysis';
+import { AnalysisResult, analyzeImportedRecording, analyzeLiveRecording, analyzeScore, decodeWav } from './AudioAnalysis';
 import { ImportedScore, ScoreEvent, renderScore } from './Score';
 
 @Concurrent
@@ -21,4 +21,10 @@ export function runPracticeAnalysis(scoreJson: string, recording: ArrayBuffer,
   const performed: ImportedScore = { title: score.title, bpm: score.bpm, duration: score.duration,
     events: events };
   return analyzeScore(decodeWav(new Uint8Array(renderScore(performed))), score);
+}
+
+@Concurrent
+export function runLiveAnalysis(scoreJson: string, pcm: ArrayBuffer): AnalysisResult {
+  const score = JSON.parse(scoreJson) as ImportedScore;
+  return analyzeLiveRecording(new Float32Array(pcm), score);
 }

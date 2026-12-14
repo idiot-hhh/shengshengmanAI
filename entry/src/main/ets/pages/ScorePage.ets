@@ -3,9 +3,19 @@ import { convertxml, util } from '@kit.ArkTS';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { media } from '@kit.MediaKit';
 import { image } from '@kit.ImageKit';
+import { textRecognition } from '@kit.CoreVisionKit';
+import { readNumbers } from '../model/NumberScore';
 import { noteName } from '../model/DemoSong';
 import { ImportedScore, ScoreEvent, ScoreXml, activeEvent, readScore, renderScore } from '../model/Score';
 import { recognizeScore } from '../model/StaffRecognition';
+import { FocusDrill } from '../model/FocusDrill';
+import { practiceRange, TranspositionPlan } from '../model/Transposition';
+
+interface ScoreParams {
+  lesson?: string;
+  presetJson?: string;
+  drillJson?: string;
+}
 
 const MAX_FILE: number = 512 * 1024;
 
@@ -25,6 +35,28 @@ struct ScorePage {
   private timer: number = -1;
   private file?: fileIo.File;
   private path: string = '';
+  @State private preset: boolean = false;
+  @State private lesson: string = '';
+  @State private numbers: string = '';
+  @State private tempo: string = '100';
+  @State private editing: boolean = false;
+  @State private drill: FocusDrill | undefined = undefined;
+  @State private plan: TranspositionPlan | undefined = undefined;
+
+  aboutToAppear(): void {
+    const params = this.getUIContext().getRouter().getParams() as ScoreParams | undefined;
+    if (params?.drillJson) {
+      const drill = JSON.parse(params.drillJson) as FocusDrill;
+      this.drill = drill;
+      this.score = drill.score;
+    } else if (params?.presetJson) {
+      this.lesson = params.lesson ?? '';
+      this.score = JSON.parse(params.presetJson) as ImportedScore;
+      this.plan = this.lesson ? undefined : practiceRange.prepare(this.score);
+    }
+    this.preset = this.score !== null;
+    this.confirmed = this.preset;
+  }
 
   aboutToDisappear(): void {
     this.stop();
@@ -38,7 +70,21 @@ struct ScorePage {
     return this.getUIContext().getHostContext() as common.UIAbilityContext;
   }
 
-  private async load(bundled: boolean, recognize: boolean = false): Promise<void> {
+  private parseNumbers(): void {
+    this.stop();
+    try {
+      this.score = readNumbers(this.numbers, Number(this.tempo));
+      this.plan = undefined;
+      this.fromImage = true;
+      this.confirmed = false;
+      this.message = '';
+      this.draw();
+    } catch (error) {
+      this.message = (error as Error).message;
+    }
+  }
+
+  private async load(bundled: boolean, recognize: boolean = false, numbered: boolean = false): Promise<void> {
     this.stop();
     this.busy = true;
     this.message = '';
@@ -76,7 +122,9 @@ struct ScorePage {
           await fileIo.close(file);
         }
       }
-      const next = recognize ? await this.decodePicture(bytes) : this.decodeMusicXml(bytes);
+      const next = recognize ? await this.decodePicture(bytes, numbered) : this.decodeMusicXml(bytes);
+      this.editing = numbered;
+      this.plan = recognize ? undefined : practiceRange.prepare(next);
       this.fromImage = recognize;
       this.confirmed = !recognize;
       this.score = next;
@@ -99,7 +147,7 @@ struct ScorePage {
     return readScore(tree);
   }
 
-  private async decodePicture(bytes: Uint8Array): Promise<ImportedScore> {
+  private async decodePicture(bytes: Uint8Array, numbered: boolean): Promise<ImportedScore> {
     const source = image.createImageSource(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
     let pixels: image.PixelMap | undefined;
     try {
@@ -110,6 +158,17 @@ struct ScorePage {
           height: Math.max(1, Math.round(info.size.height * scale)) },
         desiredPixelFormat: image.PixelMapFormat.RGBA_8888
       });
+      if (numbered) {
+        try {
+          const result = await textRecognition.recognizeText({ pixelMap: pixels });
+          this.numbers = result.value.trim();
+        } catch (_) {
+          throw new Error('此设备未能识别简谱，请裁剪到单行数字谱或手动输入。');
+        }
+        this.score = null;
+        this.plan = undefined;
+        return readNumbers(this.numbers, Number(this.tempo));
+      }
       const actual = await pixels.getImageInfo();
       const width = actual.size.width;
       const height = actual.size.height;
@@ -140,9 +199,23 @@ struct ScorePage {
       return;
     }
     this.message = '';
+    this.plan = undefined;
     this.confirmed = false;
     this.score = { title: score.title, bpm: score.bpm, duration: start, events: events };
     this.draw();
+  }
+
+  private confirmImage(): void {
+    if (this.score) {
+      this.plan = practiceRange.prepare(this.score);
+      this.confirmed = true;
+      this.draw();
+    }
+  }
+
+  // The correction list retains original pitches. A drill already has the report's key.
+  private practiceScore(): ImportedScore | null {
+    return this.confirmed && this.plan ? this.plan.score : this.score;
   }
 
   private beats(event: ScoreEvent): number {
@@ -206,7 +279,7 @@ struct ScorePage {
   }
 
   private async play(): Promise<void> {
-    const score = this.score;
+    const score = this.practiceScore();
     if (!score || this.playing || !this.confirmed) {
       return;
     }
@@ -260,7 +333,7 @@ struct ScorePage {
   }
 
   private advance(milliseconds: number): void {
-    const score = this.score;
+    const score = this.practiceScore();
     if (score) {
       const index = activeEvent(score.events, milliseconds / 1000);
       if (index !== this.current) {
@@ -271,18 +344,37 @@ struct ScorePage {
   }
 
   private currentLabel(): string {
-    const event = this.score?.events[this.current];
-    return event ? '正在播放第 ' + (this.current + 1) + ' 段 · ' +
-      (event.midi === null ? '休止' : noteName(event.midi)) : '按横轴查看音符和休止';
+    const event = this.practiceScore()?.events[this.current];
+    if (event) {
+      return '正在播放第 ' + (this.current + 1) + ' 段 · ' +
+        (event.midi === null ? '休止' : noteName(event.midi));
+    }
+    if (this.confirmed && this.plan && (this.plan.semitones !== 0 || this.plan.outsideNotes > 0)) {
+      const shift = this.plan.semitones;
+      const key = shift === 0 ? '原调' : (shift > 0 ? '升' : '降') + Math.abs(shift) + ' 个半音';
+      return '练唱' + key + (this.plan.outsideNotes ? ' · 仍有 ' + this.plan.outsideNotes + ' 个音超出实测音域' : '');
+    }
+    return '按横轴查看音符和休止';
   }
 
   private openPractice(): void {
-    const score = this.score;
+    const score = this.practiceScore();
     if (!score || !this.confirmed || !score.events.some((event: ScoreEvent) => event.midi !== null)) {
       this.message = '请先确认一份包含音符的曲谱。';
       return;
     }
     this.stop();
+    if (this.drill) {
+      this.getUIContext().getRouter().replaceUrl({
+        url: 'pages/ResultPage', params: { drillJson: JSON.stringify(this.drill) }
+      }).catch(() => { this.message = '无法进入重练，请重试。'; });
+      return;
+    }
+    if (this.lesson) {
+      this.getUIContext().getRouter().replaceUrl({ url: 'pages/ResultPage',
+        params: { practiceScore: score, lesson: this.lesson } }).catch(() => { this.message = '无法打开任务'; });
+      return;
+    }
     this.getUIContext().getRouter().pushUrl({
       url: 'pages/ResultPage',
       params: { practiceScore: score }
@@ -290,7 +382,7 @@ struct ScorePage {
   }
 
   private draw(): void {
-    const score = this.score;
+    const score = this.practiceScore();
     const ctx = this.canvas;
     if (!score || ctx.width < 60 || ctx.height < 60) {
       return;
@@ -342,24 +434,55 @@ struct ScorePage {
   build() {
     Scroll() {
       Column({ space: 16 }) {
-        Button('返回练习').onClick(() => { this.getUIContext().getRouter().back(); })
-        Text('导入曲谱').fontSize(28).fontWeight(FontWeight.Bold).fontColor('#241938')
-        Text('选择单声部、固定速度的 MusicXML 片段。')
-          .fontSize(15).fontColor('#62596B')
-        Button('选择 MusicXML 文件').width('100%').height(48)
-          .backgroundColor('#563384').enabled(!this.busy)
-          .onClick(() => { this.load(false); })
-        Button('载入四拍示例').width('100%').height(44)
-          .backgroundColor('#EDE3F9').fontColor('#4D2C79').enabled(!this.busy)
-          .onClick(() => { this.load(true); })
-        Text('图片识谱').fontSize(20).fontWeight(FontWeight.Bold).fontColor('#241938')
-        Text('选一行清晰的印刷高音谱。支持四分音符、四分休止符和临时升号，默认 120 BPM。')
-          .fontSize(14).fontColor('#62596B')
-        Button('选择曲谱图片').width('100%').height(44).backgroundColor('#563384')
-          .enabled(!this.busy).onClick(() => { this.load(false, true); })
-        Button('识别四拍示例图片').width('100%').height(44)
-          .backgroundColor('#EDE3F9').fontColor('#4D2C79').enabled(!this.busy)
-          .onClick(() => { this.load(true, true); })
+        Button(this.drill ? '‹  返回原曲报告' : '‹  返回练习')
+          .height(44).fontSize(15).fontColor('#4D2C79').backgroundColor('#EDE3F9')
+          .onClick(() => { this.getUIContext().getRouter().back(); })
+        if (this.preset) {
+          Text(this.drill ? (this.drill.timingKind ? '节奏专项练习' : '错音专项练习') : '听标准音')
+            .fontSize(26).fontWeight(FontWeight.Bold).fontColor('#241938')
+          Text(this.drill ? '先听慢速示范，跟唱时留意片段中第 ' + (this.drill.focus + 1) + ' 个音。' :
+            '听清音高和节拍，再跟随轨道唱一遍。').fontSize(15).fontColor('#62596B')
+        } else {
+          Text('导入曲谱').fontSize(28).fontWeight(FontWeight.Bold).fontColor('#241938')
+          Text('选择单声部、固定速度的 MusicXML 片段。')
+            .fontSize(15).fontColor('#62596B')
+          Button('选择 MusicXML 文件').width('100%').height(48)
+            .backgroundColor('#563384').enabled(!this.busy)
+            .onClick(() => { this.load(false); })
+          Button('载入四拍示例').width('100%').height(44)
+            .backgroundColor('#EDE3F9').fontColor('#4D2C79').enabled(!this.busy)
+            .onClick(() => { this.load(true); })
+          Button(this.editing ? '收起简谱编辑' : '数字简谱 · 识别与编辑').width('100%').height(46)
+            .backgroundColor('#155D56').enabled(!this.busy && !this.playing)
+            .onClick(() => { this.editing = !this.editing; })
+          if (this.editing) {
+            Text('0 休止，- 延长一拍，/ 半拍，. 附点，单引号升八度，逗号降八度。支持 1=C 等调号。')
+              .fontSize(14).lineHeight(21).fontColor('#62596B')
+            TextArea({ text: this.numbers, placeholder: '例  1=C  1 1 5 5 | 6 6 5 -' }).height(86)
+              .backgroundColor('#FFFFFF').enabled(!this.busy && !this.playing)
+              .onChange((s: string) => { this.numbers = s; this.score = null; this.message = ''; })
+            Row({ space: 8 }) {
+              Text('BPM')
+              TextInput({ text: this.tempo }).width(90).type(InputType.Number).enabled(!this.busy && !this.playing)
+                .onChange((s: string) => { this.tempo = s; this.score = null; })
+              Button('解析简谱').layoutWeight(1).backgroundColor('#563384')
+                .enabled(!this.busy && !this.playing).onClick(() => this.parseNumbers())
+            }
+            Button('选择印刷简谱图片').width('100%').backgroundColor('#EDE3F9').fontColor('#4D2C79')
+              .enabled(!this.busy).onClick(() => this.load(false, true, true))
+            Text('仅识别单行印刷数字和可见符号。请校对高低音点、延音与减时线后确认。')
+              .fontSize(13).fontColor('#62596B')
+          } else {
+          Text('五线谱识别').fontSize(20).fontWeight(FontWeight.Bold).fontColor('#241938')
+          Text('选一行清晰的印刷高音谱。支持四分音符、四分休止符和临时升号，默认 120 BPM。')
+            .fontSize(14).fontColor('#62596B')
+          Button('选择曲谱图片').width('100%').height(44).backgroundColor('#563384')
+            .enabled(!this.busy).onClick(() => { this.load(false, true); })
+          Button('识别四拍示例图片').width('100%').height(44)
+            .backgroundColor('#EDE3F9').fontColor('#4D2C79').enabled(!this.busy)
+            .onClick(() => { this.load(true, true); })
+          }
+        }
         if (this.score) {
           Column({ space: 10 }) {
             Text(this.score.title).fontSize(21).fontWeight(FontWeight.Bold).fontColor('#241938')
@@ -376,7 +499,7 @@ struct ScorePage {
               }, (event: ScoreEvent, index: number) => index + ':' + event.midi + ':' + event.start + ':' + event.end)
               if (!this.confirmed) {
                 Button('确认识别结果').width('100%').height(44).backgroundColor('#563384')
-                  .onClick(() => { this.confirmed = true; })
+                  .onClick(() => this.confirmImage())
               }
             }
             Button(this.playing ? '停止试听' : '试听标准音').width('100%').height(48)
@@ -388,7 +511,7 @@ struct ScorePage {
                   this.play();
                 }
               })
-            Button('用这份曲谱练唱').width('100%').height(48)
+            Button(this.drill ? '进入片段重练' : '用这份曲谱练唱').width('100%').height(48)
               .backgroundColor('#EDE3F9').fontColor('#4D2C79').enabled(!this.busy && this.confirmed)
               .onClick(() => this.openPractice())
           }

@@ -1,0 +1,20 @@
+name: shengshengman
+services:
+  demo:
+    image: shengshengman-demo:${RELEASE:-local}
+    build: .
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:8790:8790"
+    environment:
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-flash}
+      REDIS_URL: ${REDIS_URL:-}
+    logging:
+      options:
+        max-size: "5m"
+        max-file: "3"

@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { media } from '@kit.MediaKit';
 import { DemoSong, SONGS, sampleFile } from '../model/DemoSong';
+import { songScore } from '../model/FocusDrill';
 
 @Entry
 @Component
@@ -123,15 +124,28 @@ struct PracticePage {
   build() {
     Scroll() {
       Column({ space: 18 }) {
-        Text('♪  乐芽 AI')
-          .fontSize(18).fontWeight(FontWeight.Bold).fontColor('#5B398E')
-          .margin({ bottom: 4 })
+        Row() {
+          Text('♪  声声慢 AI').fontSize(18).fontWeight(FontWeight.Bold).fontColor('#5B398E')
+          Blank()
+          Button('练习历史  ›').fontSize(14).height(38).fontColor('#4D2C79').backgroundColor('#EDE3F9')
+            .onClick(() => {
+              this.stopSample();
+              this.getUIContext().getRouter().pushUrl({ url: 'pages/HistoryPage' })
+                .catch(() => { this.message = '无法打开练习历史，请重试。'; });
+            })
+        }.width('100%')
         Column({ space: 10 }) {
-          Text('声乐练习  /  01').fontSize(13).fontColor('#F5D99E')
-          Text('今天，唱一小段。')
+          Text('视唱练耳  ·  每日训练').fontSize(13).fontColor('#F5D99E')
+          Text('听一句，唱一句')
             .fontSize(30).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
-          Text('选一首熟悉的旋律，看看一次练习会收到怎样的反馈。')
+          Text('先听标准音，再跟着曲线唱。唱完后，挑出最需要练的几个音慢练。')
             .fontSize(15).lineHeight(23).fontColor('#E9DDFB')
+          Button('今日计划与成就  ›').height(40).fontSize(15).backgroundColor('#F5D99E').fontColor('#352064')
+            .onClick(() => {
+              this.stopSample();
+              this.getUIContext().getRouter().pushUrl({ url: 'pages/DailyPage' })
+                .catch(() => { this.message = '无法进入今日计划。'; });
+            })
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
@@ -148,6 +162,21 @@ struct PracticePage {
         .width('100%')
         .alignItems(HorizontalAlign.Start)
 
+        Button('试听与跟唱 · ' + SONGS[this.selected].title)
+          .width('100%').height(52).backgroundColor('#563384')
+          .onClick(() => {
+            this.stopSample();
+            this.getUIContext().getRouter().pushUrl({
+              url: 'pages/ScorePage', params: { presetJson: JSON.stringify(songScore(SONGS[this.selected])) }
+            }).catch(() => { this.message = '无法打开所选曲目。'; });
+          })
+        Button('音阶训练 · 录音与节拍器')
+          .width('100%').height(48).backgroundColor('#155D56')
+          .onClick(() => {
+            this.stopSample();
+            this.getUIContext().getRouter().pushUrl({ url: 'pages/Index' })
+              .catch(() => { this.message = '无法打开音阶练习'; });
+          })
         Button('导入曲谱')
           .width('100%').height(48).fontSize(15).fontColor('#4D2C79')
           .backgroundColor('#EDE3F9')
@@ -156,7 +185,8 @@ struct PracticePage {
             this.getUIContext().getRouter().pushUrl({ url: 'pages/ScorePage' })
               .catch(() => { this.message = '暂时无法打开曲谱页，请重试。'; });
           })
-        Text('选择测试样本').fontSize(20).fontWeight(FontWeight.Bold).fontColor('#241938')
+        Text('体验逐音分析').fontSize(20).fontWeight(FontWeight.Bold).fontColor('#241938')
+        Text('使用合成音频，比较标准演唱和尾音偏低时的反馈。').fontSize(14).fontColor('#62596B')
         Row({ space: 8 }) {
           Button('标准音高')
             .layoutWeight(1).height(44)
@@ -195,8 +225,6 @@ struct PracticePage {
         if (this.message.length > 0) {
           Text(this.message).fontSize(13).fontColor('#8D343C')
         }
-        Text('使用内置合成样本，可在模拟器上验证音准算法')
-          .width('100%').textAlign(TextAlign.Center).fontSize(13).fontColor('#62596B')
       }
       .width('100%')
       .constraintSize({ maxWidth: 480 })

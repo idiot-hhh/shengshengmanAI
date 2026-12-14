@@ -1,0 +1,10 @@
+{$SITE_DOMAIN} {
+    encode gzip
+    header {
+        X-Content-Type-Options nosniff
+        Referrer-Policy no-referrer
+        X-Frame-Options DENY
+        Permissions-Policy "camera=(), microphone=(self), geolocation=()"
+    }
+    reverse_proxy demo:8790
+}

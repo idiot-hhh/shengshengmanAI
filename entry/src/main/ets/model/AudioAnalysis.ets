@@ -1,5 +1,7 @@
 import { BEAT_SECONDS, TargetNote } from './DemoSong';
 import { ImportedScore, ScoreEvent } from './Score';
+import { analyzeRhythm } from './RhythmAnalysis';
+import type { RhythmReport } from './RhythmAnalysis';
 
 const RATE: number = 16000;
 const FRAME: number = 1024;
@@ -9,7 +11,7 @@ const MAX_LAG: number = 229;
 const BANDS: number = 48;
 const TOLERANCE: number = 50;
 
-interface PitchFrame {
+export interface PitchFrame {
   time: number;
   midi: number | null;
 }
@@ -22,9 +24,11 @@ export interface NoteResult {
 }
 
 export interface AnalysisResult {
+  rhythm?: RhythmReport;
   duration: number;
   audioDuration: number;
   leadingSilence: number;
+  aligned: boolean;
   waveform: number[];
   pitch: PitchFrame[];
   spectrum: number[][];
@@ -221,7 +225,12 @@ export function analyze(samples: Float32Array, targets: TargetNote[]): AnalysisR
 }
 
 export function analyzeScore(samples: Float32Array, score: ImportedScore): AnalysisResult {
-  return analyzeEvents(samples, score.events, score.duration);
+  return analyzeEvents(samples, score.events, score.duration, false, score.bpm, true);
+}
+
+export function analyzeLiveRecording(samples: Float32Array, score: ImportedScore): AnalysisResult {
+  // PCM starts at the end of the count-in. Preserve a late entrance, even on note one.
+  return analyzeEvents(samples, score.events, score.duration, true, score.bpm, true);
 }
 
 function meanPower(samples: Float32Array, start: number, length: number): number {
@@ -267,23 +276,105 @@ export function analyzeImportedRecording(samples: Float32Array, score: ImportedS
   const onset = firstNote ? findVoiceStart(samples) : -1;
   // Subtract the score's own opening rest before removing extra silence in the file.
   const skip = onset >= 0 && firstNote ? Math.max(0, onset - Math.round(firstNote.start * RATE)) : 0;
-  const result = analyzeScore(samples.subarray(skip), score);
+  const result = analyzeEvents(samples.subarray(skip), score.events, score.duration, true, score.bpm, false);
   result.leadingSilence = skip / RATE;
   return result;
 }
 
-function analyzeEvents(samples: Float32Array, events: ScoreEvent[], scoreDuration: number): AnalysisResult {
+// Segmental DTW: each event consumes a contiguous run of 20 ms observations.
+// Keep original pitches and recording times intact, warp only score boundaries.
+function alignEvents(events: ScoreEvent[], pitch: PitchFrame[], seconds: number): ScoreEvent[] {
+  let first = 0;
+  let last = events.length - 1;
+  while (first <= last && events[first].midi === null) {
+    first++;
+  }
+  while (last >= first && events[last].midi === null) {
+    last--;
+  }
+  let tail = pitch.length - 1;
+  while (tail >= 0 && pitch[tail].midi === null) {
+    tail--;
+  }
+  if (tail < 0 || first >= last) {
+    return events;
+  }
+  const step = 2 * HOP / RATE;
+  const origin = events[first].start;
+  const span = events[last].end - origin;
+  const finish = Math.min(seconds, pitch[tail].time + FRAME / (2 * RATE));
+  const count = Math.round((finish - origin) / step);
+  const ratio = count * step / span;
+  // Avoid forcing an implausible match on truncated or unrelated recordings.
+  if (ratio < 0.55 || ratio > 1.8 || count < last - first + 1) {
+    return events;
+  }
+  const back: Int32Array[] = [];
+  let prev = new Float64Array(count + 1);
+  prev.fill(Infinity);
+  prev[0] = 0;
+  for (let i = first; i <= last; i++) {
+    const event = events[i];
+    const target = event.midi;
+    const expected = (event.end - event.start) * ratio / step;
+    const prefix = new Float64Array(count + 1);
+    for (let j = 0; j < count; j++) {
+      const frame = Math.round(((origin + (j + 0.5) * step) * RATE - FRAME / 2) / HOP);
+      const actual = pitch[Math.max(0, Math.min(pitch.length - 1, frame))].midi;
+      let cost = target === actual ? 0 : 1;
+      if (target !== null && actual !== null) {
+        cost = Math.min(1, Math.abs(actual - target) / 2);
+      }
+      prefix[j + 1] = prefix[j] + cost;
+    }
+    const row = new Float64Array(count + 1);
+    row.fill(Infinity);
+    const path = new Int32Array(count + 1);
+    const minLength = Math.max(1, Math.floor(expected * 0.5));
+    const maxLength = Math.ceil(expected * 1.8);
+    const center = (event.end - origin) * ratio / step;
+    const band = Math.ceil(Math.max(1.2, span * ratio * 0.12) / step);
+    for (let end = Math.max(1, Math.floor(center - band)); end <= Math.min(count, center + band); end++) {
+      for (let start = Math.max(0, end - maxLength); start <= end - minLength; start++) {
+        // Penalize compression so a wrong or silent note cannot disappear.
+        const delta = end - start - expected;
+        const total = prev[start] + prefix[end] - prefix[start] + 0.65 * delta * delta / expected;
+        if (total < row[end]) {
+          row[end] = total;
+          path[end] = start;
+        }
+      }
+    }
+    back.push(path);
+    prev = row;
+  }
+  if (!Number.isFinite(prev[count])) {
+    return events;
+  }
+  const aligned: ScoreEvent[] = [];
+  let end = count;
+  for (let i = last; i >= first; i--) {
+    const start = back[i - first][end];
+    aligned.unshift({ midi: events[i].midi, start: origin + start * step, end: origin + end * step });
+    end = start;
+  }
+  return aligned;
+}
+
+function analyzeEvents(samples: Float32Array, events: ScoreEvent[], scoreDuration: number, flexible: boolean = false,
+  bpm: number = 0, guided: boolean = false): AnalysisResult {
   const pitch: PitchFrame[] = [];
   const difference = new Float32Array(MAX_LAG + 1);
   for (let at = 0; at + FRAME <= samples.length; at += HOP) {
     pitch.push({ time: (at + FRAME / 2) / RATE, midi: yin(samples, at, difference) });
   }
+  const timeline = flexible ? alignEvents(events, pitch, samples.length / RATE) : events;
   const notes: NoteResult[] = [];
   let totalScore = 0;
   let detected = 0;
   let validFrames = 0;
   let hits = 0;
-  for (const target of events) {
+  for (const target of timeline) {
     const midi = target.midi;
     if (midi === null) {
       continue;
@@ -313,9 +404,11 @@ function analyzeEvents(samples: Float32Array, events: ScoreEvent[], scoreDuratio
     notes.push({ midi: midi, start: start, end: end, cents: cents });
   }
   return {
-    duration: Math.max(samples.length / RATE, scoreDuration),
+    rhythm: bpm > 0 ? analyzeRhythm(samples, pitch, events, timeline, bpm, guided) : undefined,
+    duration: timeline !== events ? samples.length / RATE : Math.max(samples.length / RATE, scoreDuration),
     audioDuration: samples.length / RATE,
     leadingSilence: 0,
+    aligned: timeline !== events,
     waveform: waveform(samples),
     pitch: pitch,
     spectrum: spectrum(samples),

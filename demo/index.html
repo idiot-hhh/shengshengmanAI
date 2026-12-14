@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#050b16" />
+  <title>声声慢 AI · 音准与节奏练习</title>
+  <meta name="description" content="声声慢中文音准分析：真实吉他音高曲线、节奏起音与 AI 练习建议。" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="aura" aria-hidden="true"></div>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 40 40" role="presentation">
+            <path d="M7 22c3.4 0 3.6-10 7-10s3.4 13 7 13 3.6-17 7-17 3.6 14 7 14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <p class="eyebrow">PITCH &amp; RHYTHM LAB</p>
+          <h1>声声慢 AI<span>音准与节奏练习</span></h1>
+        </div>
+      </div>
+      <div class="topbar-meta">
+        <span class="meta-pill"><span class="pulse" aria-hidden="true"></span>80 BPM</span>
+        <span class="meta-pill">每音 0.75 s</span>
+        <span class="meta-pill meta-pill--ghost">真实吉他采样</span>
+      </div>
+    </header>
+
+    <section class="sing" aria-label="实时跟唱">
+      <div class="sing-head"><h2>实时跟唱</h2><label>起音
+        <select id="register"><option value="60">C4 · 中音</option><option value="48">C3 · 低八度</option></select>
+      </label><button id="listen-live">听音阶</button><button id="start-live">开始跟唱</button>
+      <button id="pause-live" hidden>暂停</button><button id="end-live" hidden>结束</button></div>
+      <div id="live-panel" hidden>
+        <canvas id="live-track" aria-label="青色为目标音，紫色为麦克风实测音高"></canvas>
+        <p id="live-metrics"></p>
+      </div>
+      <p id="live-state" role="status">跟唱八个音，每音一拍。麦克风只在本机分析，建议佩戴耳机。</p>
+    </section>
+    <nav class="sample-tabs" id="sample-tabs" aria-label="选择分析样例">
+      <button type="button" class="sample-tab is-active" data-sample="normal" aria-pressed="true">
+        <span class="sample-tab__top"><span class="dot dot--normal" aria-hidden="true"></span><span class="tag">NORMAL</span></span>
+        <strong>正常</strong>
+        <span class="sample-tab__desc">基准对照</span>
+      </button>
+      <button type="button" class="sample-tab" data-sample="pitch" aria-pressed="false">
+        <span class="sample-tab__top"><span class="dot dot--pitch" aria-hidden="true"></span><span class="tag">PITCH</span></span>
+        <strong>音高</strong>
+        <span class="sample-tab__desc">音准偏差</span>
+      </button>
+      <button type="button" class="sample-tab" data-sample="rhythm" aria-pressed="false">
+        <span class="sample-tab__top"><span class="dot dot--rhythm" aria-hidden="true"></span><span class="tag">RHYTHM</span></span>
+        <strong>节奏</strong>
+        <span class="sample-tab__desc">起音错位</span>
+      </button>
+      <button type="button" class="sample-tab" data-sample="silent" aria-pressed="false">
+        <span class="sample-tab__top"><span class="dot dot--silent" aria-hidden="true"></span><span class="tag">SILENT</span></span>
+        <strong>静音</strong>
+        <span class="sample-tab__desc">无有效音符</span>
+      </button>
+    </nav>
+
+    <main class="layout">
+      <section class="panel chart-panel" aria-labelledby="chart-title">
+        <div class="panel-head">
+          <div>
+            <p class="eyebrow">INTERACTIVE SCORE</p>
+            <h2 id="chart-title">正常演奏</h2>
+            <p class="panel-sub" id="chart-sub">音高与起音稳定，作为本次分析的对照基准。</p>
+          </div>
+          <dl class="stats">
+            <div><dt>时长</dt><dd id="stat-duration">—</dd></div>
+            <div><dt>音符</dt><dd id="stat-notes">—</dd></div>
+            <div><dt>起音</dt><dd id="stat-onsets">—</dd></div>
+          </dl>
+        </div>
+
+        <div class="chart-scroll" id="chart-scroll">
+          <div class="chart" id="chart" role="group" aria-label="音高曲线与参考音符图"></div>
+        </div>
+        <p class="scroll-hint">← 横向滑动查看完整曲线 →</p>
+
+        <ul class="legend" aria-label="图表图例">
+          <li><span class="legend-note" aria-hidden="true"></span>参考音符 <em>80 BPM · 0.75 s</em></li>
+          <li><span class="legend-line" aria-hidden="true"></span>实测音高 <em>Hz → MIDI</em></li>
+          <li><span class="legend-onset" aria-hidden="true"></span>实测起音 <em>停声断开</em></li>
+        </ul>
+        <p class="chart-tip">点击图中的参考音符，或在下方选择音符，查看音准与起音细节；移动指针可读取曲线上任一点的频率。</p>
+      </section>
+
+      <div class="side">
+        <section class="panel note-panel" aria-labelledby="note-title">
+          <div class="panel-head panel-head--compact">
+            <div>
+              <p class="eyebrow">NOTE DETAIL</p>
+              <h2 id="note-title">当前音符</h2>
+            </div>
+            <span class="chip" id="note-count">—</span>
+          </div>
+          <div class="note-detail" id="note-detail" aria-live="polite"></div>
+          <button class="listen" type="button" id="compare" hidden>听差别</button>
+          <p id="compare-info" class="panel-sub" hidden></p>
+        </section>
+
+        <section class="panel coach-panel" aria-labelledby="coach-title">
+          <div class="panel-head panel-head--compact">
+            <div>
+              <p class="eyebrow">AI COACH</p>
+              <h2 id="coach-title">练习建议</h2>
+            </div>
+            <span class="kind-badge" id="coach-kind" data-kind="none">—</span>
+          </div>
+          <p class="coach-lead" id="coach-lead">选择音符后，让 AI 针对当前偏差生成练习。</p>
+          <button type="button" class="coach-btn" id="coach-btn" disabled>
+            <svg class="spark" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z" fill="currentColor" opacity=".9" />
+              <path d="M19 15l.9 2.4L22 18l-2.1.6L19 21l-.9-2.4L16 18l2.1-.6L19 15z" fill="currentColor" opacity=".65" />
+            </svg>
+            <span id="coach-btn-label">生成 AI 练习建议</span>
+            <span class="coach-btn__spinner" aria-hidden="true"></span>
+          </button>
+          <button type="button" id="listen" class="listen" hidden>试听慢练</button>
+          <details class="coach-request" id="coach-request" hidden>
+            <summary class="coach-request__label">查看发送给教练的检测数据</summary>
+            <code class="coach-request__payload" id="coach-payload">—</code>
+          </details>
+          <p class="coach-status" id="coach-status" data-state="idle" role="status">等待选择。</p>
+          <div class="coach-result" id="coach-result" hidden>
+            <p class="coach-result__label">练习建议 <span id="coach-meta"></span></p>
+            <div class="coach-exercise" id="coach-exercise"></div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <section class="panel note-select-panel" aria-labelledby="note-select-title">
+      <div class="panel-head panel-head--compact">
+        <div>
+          <p class="eyebrow">REFERENCE NOTES</p>
+          <h2 id="note-select-title">选择参考音符</h2>
+        </div>
+        <span class="kbd-hint"><kbd>←</kbd><kbd>→</kbd> 切换 · <kbd>Enter</kbd> 查看</span>
+      </div>
+      <div class="note-buttons" id="note-buttons" role="group" aria-label="参考音符选择"></div>
+    </section>
+
+    <footer class="footer">
+      <p>曲线来自四段吉他与静音样本的预先分析。试听使用合成标准音。</p>
+      <p class="footer-muted">在鸿蒙客户端可以用麦克风实时跟唱，比较同一个音在重练前后的偏差。</p>
+    </footer>
+  </div>
+
+  <div class="sr-only" id="live-region" aria-live="polite"></div>
+  <script src="app.js" defer></script>
+  <script type="module" src="live.js"></script>
+</body>
+</html>

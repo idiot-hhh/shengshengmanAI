@@ -3,7 +3,7 @@ import { noteName } from '../model/DemoSong';
 
 @Component
 export struct AnalysisChart {
-  @Require @Prop result: AnalysisResult;
+  @Require @Prop @Watch('draw') result: AnalysisResult;
   private context: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
 
   private draw(): void {

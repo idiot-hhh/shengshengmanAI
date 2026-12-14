@@ -1,0 +1,5 @@
+*.sh text eol=lf
+demo/*.js text eol=lf
+demo/*.html text eol=lf
+demo/*.css text eol=lf
+demo/*.json text eol=lf
