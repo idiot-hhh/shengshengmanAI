@@ -1,8 +1,9 @@
+import { Palette } from '../components/PracticeNav';
 import { ImportedScore } from '../model/Score';
 import { ScaleRangeAssessment } from '../model/VocalRange';
 import { practiceRange } from '../model/Transposition';
 import { CountIn, publishTake } from '../audio/LiveTake';
-import { GameStats, LiveJudge } from '../audio/LiveJudge';
+import { GameStats, LiveJudge, MATCH_CENTS } from '../audio/LiveJudge';
 import { LiveBacking } from '../audio/LiveBacking';
 import { gradeFlash } from '../audio/BeatGuide';
 import { abilityAccessCtrl, common } from '@kit.AbilityKit';
@@ -18,16 +19,15 @@ import {
 } from '../audio/PitchGameScore';
 import { PitchGameTrack, PitchTrackFrame, TRACK_HISTORY_MS } from '../components/PitchGameTrack';
 
-const BACKGROUND = '#0B1020';
-const PRIMARY = '#F3F7FF';
-const SECONDARY = '#ADBCD5';
-const CYAN = '#38D9E6';
-const PURPLE = '#C084FC';
-const GREEN = '#4ADE80';
-const ORANGE = '#FB923C';
+const PRIMARY = Palette.ink;
+const SECONDARY = Palette.muted;
+const GREEN = Palette.strong;
+const ORANGE = '#A74816';
 
 interface GameParams {
+  fromScale?: boolean;
   scoreJson?: string;
+  keyLabel?: string;
 }
 enum PracticeState {
   Ready,
@@ -56,6 +56,9 @@ struct PitchGameStat {
 @Entry
 @Component
 struct SingingGamePage {
+  @State private pending: string = '';
+  private keyLabel: string = '原调';
+  private fromScale: boolean = false;
   private notes = createScaleNotes();
   private judge = new LiveJudge(this.notes);
   @State private stats: GameStats = this.judge.advance(0);
@@ -88,9 +91,11 @@ struct SingingGamePage {
 
   aboutToAppear(): void {
     const params = this.getUIContext().getRouter().getParams() as GameParams | undefined;
+    this.fromScale = params?.fromScale === true;
     if (params?.scoreJson) {
       const score = JSON.parse(params.scoreJson) as ImportedScore;
       this.imported = score;
+      this.keyLabel = params.keyLabel ?? '练唱曲谱';
       this.notes = scoreNotes(score);
       this.judge = new LiveJudge(this.notes);
       this.durationMs = score.duration * 1000;
@@ -208,7 +213,7 @@ struct SingingGamePage {
     }
     if (this.countdown > 0) {
       this.countdown = 0;
-      this.message = '跟着判定线唱，紫色轨迹显示你的音高。';
+      this.message = '跟着判定线唱，绿色轨迹显示你的音高。';
     }
     const timeMs = Math.min(this.durationMs, this.positionAtStartMs + now - this.clockStartMs);
     this.settle(this.judge.advance(timeMs - 120), timeMs);
@@ -353,7 +358,7 @@ struct SingingGamePage {
       return '生成报告';
     }
     if (this.state === PracticeState.Playing) {
-      return '暂停';
+      return this.countdown > 0 ? '取消倒数' : '暂停';
     }
     if (this.state === PracticeState.Paused) {
       return '继续';
@@ -365,166 +370,181 @@ struct SingingGamePage {
   }
 
   private leave(): void {
+    if (this.fromScale && this.state === PracticeState.Finished) {
+      AppStorage.setOrCreate('showScaleRange', true);
+    }
     this.stopInput();
     this.getUIContext().getRouter().back();
-  }
-
-  private pitchLabel(midi: number): string {
-    return midi > 0 ? noteName(midi) : '—';
   }
 
   private cents(targetMidi: number, sample?: LivePitchFrame): number {
     return targetMidi > 0 && sample?.voiced ? Math.round(100 * (sample.midiPitch - targetMidi)) : 0;
   }
 
-  private differenceLabel(targetMidi: number, sample?: LivePitchFrame): string {
-    if (targetMidi <= 0 || !sample?.voiced) {
-      return '—';
-    }
-    const cents = this.cents(targetMidi, sample);
-    return (cents > 0 ? '+' : '') + cents + ' ¢';
-  }
-
   private differenceColor(targetMidi: number, sample?: LivePitchFrame): string {
     if (targetMidi <= 0 || !sample?.voiced) {
       return SECONDARY;
     }
-    return Math.abs(this.cents(targetMidi, sample)) <= 25 ? GREEN : ORANGE;
+    return Math.abs(this.cents(targetMidi, sample)) <= MATCH_CENTS ? GREEN : ORANGE;
+  }
+
+  private requestChange(restart: boolean): void {
+    if (this.returning || this.pending) return;
+    if (this.state === PracticeState.Playing || this.state === PracticeState.Starting) {
+      this.pause();
+    }
+    if (this.returning) return;
+    if (this.state === PracticeState.Paused) {
+      this.pending = restart ? '重来' : '退出';
+    } else if (restart) {
+      this.start(0);
+    } else {
+      this.leave();
+    }
+  }
+
+  onBackPress(): boolean {
+    if (this.pending) {
+      this.pending = '';
+      return true;
+    }
+    if (this.returning) return true;
+    if (this.state === PracticeState.Ready || this.state === PracticeState.Finished) return false;
+    this.requestChange(false);
+    return true;
+  }
+
+  private feedback(): string {
+    if (this.state === PracticeState.Finished) return '已完成';
+    if (this.countdown > 0) return '准备中';
+    if (this.state === PracticeState.Paused) return '已暂停';
+    if (this.state !== PracticeState.Playing) return '待开始';
+    if (!this.frame.targetMidi) return '休止';
+    const target = this.track.sampleTargetMidi ?? 0;
+    if (!target || !this.track.sample?.voiced) return '未检测到稳定发声';
+    const diff = this.cents(target, this.track.sample);
+    return Math.abs(diff) <= MATCH_CENTS ? '匹配' : diff > 0 ? '偏高 ↓' : '偏低 ↑';
+  }
+
+  private liveDetail(): string {
+    if (this.state !== PracticeState.Playing || this.countdown > 0) return this.message;
+    if (!this.frame.targetMidi) return '这一拍休息，留意下一音';
+    const sample = this.track.sample;
+    const target = this.track.sampleTargetMidi ?? 0;
+    if (!sample?.voiced || !target) return '跟着判定线唱，保持声音连贯';
+    const delta = this.cents(target, sample);
+    return '实唱 ' + noteName(sample.midiPitch) + '  ·  ' + (delta > 0 ? '+' : '') + delta +
+      ' 音分  ·  ' + sample.frequencyHz.toFixed(0) + ' Hz  ·  置信度 ' + Math.round(sample.confidence * 100) + '%';
+  }
+
+  @Builder
+  header() {
+    Row({ space: 10 }) {
+      Button('‹  返回').padding(0).height(44).fontColor(Palette.strong).fontSize(16)
+        .backgroundColor(Color.Transparent).onClick(() => this.requestChange(false))
+      Blank()
+      Button(this.sound ? this.backingMode : '仅视觉节拍')
+        .fontSize(14).fontColor(Palette.strong).height(39).backgroundColor('#DBF3E7')
+        .accessibilityText(this.sound ? '关闭伴奏' : '开启伴奏')
+        .enabled(this.state !== PracticeState.Starting && this.state !== PracticeState.Playing && !this.returning)
+        .onClick(() => {
+          this.sound = !this.sound;
+          this.backingMode = '自动伴奏';
+        })
+    }.width('100%')
+    Column({ space: 6 }) {
+      Text(this.imported?.title ?? 'C 大调音阶').fontSize(25).fontWeight(FontWeight.Bold)
+        .fontColor(PRIMARY).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+      Row() {
+        Text('实时跟唱  ·  ' + this.keyLabel + '  ·  ' + (this.imported?.bpm ?? 80) + ' BPM')
+          .layoutWeight(1).fontSize(13).fontColor(SECONDARY)
+        Text((this.frame.timeMs / 1000).toFixed(1) + ' / ' + (this.durationMs / 1000).toFixed(1) + ' 秒')
+          .fontSize(13).fontColor(Palette.strong)
+      }.width('100%')
+      Progress({ value: this.frame.timeMs, total: this.durationMs, type: ProgressType.Linear })
+        .width('100%').color(Palette.green).backgroundColor('#DBE9E2').style({ strokeWidth: 5 })
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  trajectory() {
+    Column({ space: 10 }) {
+      Row({ space: 14 }) {
+        Text('音高轨道').fontSize(17).fontWeight(FontWeight.Bold).fontColor(PRIMARY).layoutWeight(1)
+        Text('▬  目标音').fontSize(12).fontColor(SECONDARY)
+        Text('━  我的音高').fontSize(12).fontColor(GREEN)
+      }.width('100%')
+      Stack() {
+        PitchGameTrack({ frame: this.track, notes: this.notes })
+        if (this.countdown > 0) {
+          Text(this.countdown.toString()).fontSize(44).fontWeight(FontWeight.Bold)
+            .fontColor(Color.White).textAlign(TextAlign.Center).width(88).height(88)
+            .borderRadius(44).backgroundColor('#ED007A4B').border({ width: 4, color: '#BFF1D9' })
+        }
+      }.width('100%')
+      Row({ space: 4 }) {
+        PitchGameStat({ label: '当前目标', value: this.state === PracticeState.Finished ? '—' : this.frame.currentLyric })
+        Column({ space: 4 }) {
+          Text('音准提示').fontSize(12).fontColor(SECONDARY)
+          Text(this.feedback()).fontSize(this.feedback().length > 5 ? 14 : 20).fontWeight(FontWeight.Bold)
+            .fontColor(this.differenceColor(this.track.sampleTargetMidi ?? 0, this.track.sample))
+            .textAlign(TextAlign.Center)
+        }.layoutWeight(1.65)
+        PitchGameStat({ label: '下一音', value: this.frame.nextLyric || '—' })
+      }.width('100%').padding({ top: 5, bottom: 5 })
+      Text(this.liveDetail()).fontSize(13).fontColor('#265A48').lineHeight(20)
+        .width('100%').textAlign(TextAlign.Center).constraintSize({ minHeight: 42 })
+        .padding({ top: 6, bottom: 6, left: 5, right: 5 }).backgroundColor(Palette.tint).borderRadius(12)
+    }.width('100%').padding(14).backgroundColor(Color.White).borderRadius(20)
+  }
+
+  @Builder
+  controls() {
+    if (this.pending) {
+      Column({ space: 8 }) {
+        Text(this.pending + '将放弃本次录音和进度').fontColor(PRIMARY).fontSize(15)
+        Row({ space: 10 }) {
+          Button('保持暂停').layoutWeight(1).fontColor(GREEN).backgroundColor(Color.White)
+            .onClick(() => { this.pending = ''; })
+          Button('确认' + this.pending).layoutWeight(1).backgroundColor('#A1432D')
+            .onClick(() => {
+              const restart = this.pending === '重来';
+              this.pending = '';
+              if (restart) this.start(0);
+              else this.leave();
+            })
+        }.width('100%')
+      }.width('100%')
+    } else {
+      Row({ space: 10 }) {
+        Button('重来').layoutWeight(1).height(48).fontSize(15).fontColor(GREEN).backgroundColor(Color.White)
+          .enabled(this.state === PracticeState.Paused || this.state === PracticeState.Playing)
+          .onClick(() => this.requestChange(true))
+        Button(this.buttonLabel()).layoutWeight(2).height(50).fontSize(17).fontWeight(FontWeight.Bold)
+          .fontColor(Color.White).backgroundColor(Palette.strong)
+          .enabled(this.state !== PracticeState.Starting && !this.returning)
+          .onClick(() => this.togglePractice())
+        Button(this.fromScale && this.state === PracticeState.Finished ? '看音域' : '退出').layoutWeight(1).height(48).fontSize(15).fontColor(PRIMARY).backgroundColor(Color.White)
+          .enabled(!this.returning).onClick(() => this.requestChange(false))
+      }.width('100%')
+    }
   }
 
   build() {
-    Scroll() {
-      Column({ space: 13 }) {
-        Row({ space: 12 }) {
-          Button('返回')
-            .height(44)
-            .fontSize(14)
-            .fontColor(PRIMARY)
-            .backgroundColor('#1A2540')
-            .onClick(() => this.leave())
-          Column({ space: 3 }) {
-            Text(this.imported?.title ?? 'C 大调音阶').maxLines(1).fontSize(22).fontWeight(FontWeight.Bold).fontColor(PRIMARY)
-            Text((this.imported?.bpm ?? 80) + ' BPM · 跟拍练唱').fontSize(12).fontColor(SECONDARY)
-          }
-          .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1)
-          Button(this.sound ? this.backingMode : '仅视觉节拍')
-            .fontSize(12).fontColor(CYAN).height(36).backgroundColor('#1A2540')
-            .accessibilityText(this.sound ? '关闭伴奏' : '开启伴奏')
-            .enabled(this.state !== PracticeState.Starting && this.state !== PracticeState.Playing)
-            .onClick(() => {
-              this.sound = !this.sound;
-              this.backingMode = '自动伴奏';
-            })
-        }
-        .width('100%')
-
-        Text(this.message)
-          .fontSize(13)
-          .fontColor(SECONDARY)
-          .width('100%')
-
-        Row() {
-          PitchGameStat({ label: '跟唱积分', value: this.stats.points.toString(), color: PRIMARY })
-          PitchGameStat({ label: '逐音判定', value: this.stats.grade, color: this.stats.grade === 'Miss' ? ORANGE : GREEN })
-          PitchGameStat({ label: 'Combo', value: this.stats.combo.toString(), color: CYAN })
-        }
-        .width('100%')
-        .padding({ top: 10, bottom: 10 })
-        .backgroundColor('#141E34')
-        .borderRadius(14)
-
-        Column({ space: 7 }) {
-          Stack() {
-            PitchGameTrack({ frame: this.track, notes: this.notes })
-            if (this.countdown > 0) {
-              Text(this.countdown.toString()).fontSize(44).fontWeight(FontWeight.Bold)
-                .fontColor(CYAN).textAlign(TextAlign.Center).width(88).height(88)
-                .borderRadius(44).backgroundColor('#ED141E34')
-                .border({ width: 2, color: CYAN })
-            }
-          }.width('100%')
-          Row({ space: 15 }) {
-            Text('● 参考音符').fontSize(12).fontColor(CYAN)
-            Text('● 麦克风音高').fontSize(12).fontColor(PURPLE)
-            Text(this.track.sample?.voiced ? this.track.sample.frequencyHz.toFixed(0) + ' Hz · ' +
-              Math.round(this.track.sample.confidence * 100) + '%' :
-              (this.countdown > 0 ? '准备中' : this.state === PracticeState.Playing ? '未检出' : '待采集'))
-              .fontSize(12).fontColor(SECONDARY)
-          }
-          .width('100%')
-        }
-
-        Row() {
-          PitchGameStat({ label: '目标音高', value: this.pitchLabel(this.frame.targetMidi), color: CYAN })
-          PitchGameStat({ label: '我的音高', value: this.pitchLabel(this.track.sample?.midiPitch ?? 0), color: PURPLE })
-          PitchGameStat({
-            label: '音高偏差',
-            value: this.differenceLabel(this.track.sampleTargetMidi ?? 0, this.track.sample),
-            color: this.differenceColor(this.track.sampleTargetMidi ?? 0, this.track.sample)
-          })
-        }
-        .width('100%')
-        .padding({ top: 9, bottom: 9 })
-        .backgroundColor('#141E34')
-        .borderRadius(14)
-
-        Column({ space: 3 }) {
-          Text(this.frame.currentLyric).fontSize(22).fontWeight(FontWeight.Medium).fontColor(CYAN)
-          Text(this.frame.nextLyric ? '下一音  ' + this.frame.nextLyric : '没有下一音')
-            .fontSize(13)
-            .fontColor(SECONDARY)
-        }
-        .width('100%')
-        .alignItems(HorizontalAlign.Center)
-
-        Column({ space: 8 }) {
+    Column() {
+      Scroll() {
+        Column({ space: 14 }) {
+          this.header()
+          this.trajectory()
           Row() {
-            Text((this.frame.timeMs / 1000).toFixed(1) + ' 秒').fontSize(12).fontColor(SECONDARY)
-            Blank()
-            Text((this.durationMs / 1000).toFixed(1) + ' 秒').fontSize(12).fontColor(SECONDARY)
-          }
-          .width('100%')
-          Progress({ value: this.frame.timeMs, total: this.durationMs, type: ProgressType.Linear })
-            .width('100%')
-            .color(CYAN)
-            .backgroundColor('#23314A')
-            .style({ strokeWidth: 5 })
-          Row({ space: 8 }) {
-            Button(this.buttonLabel())
-              .layoutWeight(1)
-              .height(44)
-              .fontSize(13)
-              .fontColor(BACKGROUND)
-              .backgroundColor(CYAN)
-              .enabled(this.state !== PracticeState.Starting && !this.returning)
-              .onClick(() => this.togglePractice())
-            Button('重新开始')
-              .layoutWeight(1)
-              .height(44)
-              .fontSize(13)
-              .fontColor(PRIMARY)
-              .backgroundColor('#1A2540')
-              .enabled(this.state !== PracticeState.Starting && !this.returning)
-              .onClick(() => this.start(0))
-            Button('退出练习')
-              .layoutWeight(1)
-              .height(44)
-              .fontSize(13)
-              .fontColor(PRIMARY)
-              .backgroundColor('#1A2540')
-              .onClick(() => this.leave())
-          }
-          .width('100%')
-        }
-      }
-      .width('100%')
-      .constraintSize({ maxWidth: 640 })
-      .padding({ top: 14, bottom: 20, left: 16, right: 16 })
-    }
-    .align(Alignment.Top)
-    .width('100%')
-    .height('100%')
-    .backgroundColor(BACKGROUND)
+            PitchGameStat({ label: '跟唱积分', value: this.stats.points.toString(), color: GREEN })
+            PitchGameStat({ label: '上一音', value: this.stats.grade, color: this.stats.grade === 'Miss' ? ORANGE : GREEN })
+            PitchGameStat({ label: '当前连击', value: this.stats.combo.toString() })
+          }.width('100%').padding({ top: 12, bottom: 12 }).backgroundColor(Color.White).borderRadius(18)
+        }.width('100%').padding({ top: 10, bottom: 12 }).enabled(!this.pending)
+      }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
+      this.controls()
+    }.width('100%').height('100%').constraintSize({ maxWidth: 640 })
+    .padding({ left: 16, right: 16, bottom: 16 }).backgroundColor(Palette.page)
   }
 }

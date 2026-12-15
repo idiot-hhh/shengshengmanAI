@@ -1,7 +1,17 @@
+import { practiceOption } from '../components/PracticeCards';
+import { DailyPage } from './DailyPage';
+import { HistoryPage } from './HistoryPage';
+import { Palette, PracticeNav } from '../components/PracticeNav';
+import { loadToday } from '../model/Today';
+import { PracticeSummary } from '../model/PracticeHistory';
 import { common } from '@kit.AbilityKit';
 import { media } from '@kit.MediaKit';
 import { DemoSong, SONGS, sampleFile } from '../model/DemoSong';
 import { songScore } from '../model/FocusDrill';
+
+interface PracticeRoute {
+  presetJson?: string;
+}
 
 @Entry
 @Component
@@ -20,6 +30,7 @@ struct PracticePage {
   }
 
   onPageHide(): void {
+    this.revision++;
     this.stopSample();
   }
 
@@ -95,10 +106,10 @@ struct PracticePage {
       Row({ space: 12 }) {
         Text(index === this.selected ? '●' : '○')
           .fontSize(18)
-          .fontColor('#5B398E')
+          .fontColor('#007A4B')
         Column({ space: 4 }) {
-          Text(song.title).fontSize(17).fontWeight(FontWeight.Medium).fontColor('#241938')
-          Text(song.focus).fontSize(13).fontColor('#62596B')
+          Text(song.title).fontSize(17).fontWeight(FontWeight.Medium).fontColor('#1D1D1F')
+          Text(song.focus).fontSize(13).fontColor('#686C73')
         }
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
@@ -109,8 +120,8 @@ struct PracticePage {
     .width('100%')
     .height(66)
     .borderRadius(16)
-    .backgroundColor(index === this.selected ? '#EFE6FE' : '#FFFFFF')
-    .border({ width: 1, color: index === this.selected ? '#B49AD9' : '#E8E0EB' })
+    .backgroundColor(index === this.selected ? '#EAF7F0' : '#FFFFFF')
+    .border({ width: 1, color: index === this.selected ? '#009D60' : '#E5E5EA' })
     .accessibilityText(song.title + (index === this.selected ? '，已选中' : ''))
     .onClick(() => {
       if (index !== this.selected) {
@@ -121,77 +132,225 @@ struct PracticePage {
     })
   }
 
-  build() {
-    Scroll() {
-      Column({ space: 18 }) {
-        Row() {
-          Text('♪  声声慢 AI').fontSize(18).fontWeight(FontWeight.Bold).fontColor('#5B398E')
-          Blank()
-          Button('练习历史  ›').fontSize(14).height(38).fontColor('#4D2C79').backgroundColor('#EDE3F9')
-            .onClick(() => {
-              this.stopSample();
-              this.getUIContext().getRouter().pushUrl({ url: 'pages/HistoryPage' })
-                .catch(() => { this.message = '无法打开练习历史，请重试。'; });
-            })
-        }.width('100%')
-        Column({ space: 10 }) {
-          Text('视唱练耳  ·  每日训练').fontSize(13).fontColor('#F5D99E')
-          Text('听一句，唱一句')
-            .fontSize(30).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
-          Text('先听标准音，再跟着曲线唱。唱完后，挑出最需要练的几个音慢练。')
-            .fontSize(15).lineHeight(23).fontColor('#E9DDFB')
-          Button('今日计划与成就  ›').height(40).fontSize(15).backgroundColor('#F5D99E').fontColor('#352064')
-            .onClick(() => {
-              this.stopSample();
-              this.getUIContext().getRouter().pushUrl({ url: 'pages/DailyPage' })
-                .catch(() => { this.message = '无法进入今日计划。'; });
-            })
-        }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
-        .padding(22)
-        .borderRadius(22)
-        .backgroundColor('#352064')
+  @State private panel: string = 'home';
+  @State private done: number = 0;
+  @State private total: number = 0;
+  @State private latest?: PracticeSummary = undefined;
+  @State private loading: boolean = true;
+  @State private failed: boolean = false;
+  @State private narrow: boolean = false;
+  private revision: number = 0;
+  @State private tab: number = 0;
+  @State private epoch: number = 0;
+  @State private entryId: string = '';
+  @State private imported: boolean = false;
+  private resumePlan: boolean = false;
 
-        Column({ space: 10 }) {
-          Text('选择曲目').fontSize(20).fontWeight(FontWeight.Bold).fontColor('#241938')
-          ForEach(SONGS, (song: DemoSong, index: number) => {
-            this.songOption(song, index)
-          }, (song: DemoSong) => song.id)
-        }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
+  private switchTab(index: number, resume: boolean = false, id: string = ''): void {
+    if (index === this.tab) return;
+    this.stopSample();
+    this.revision++;
+    this.resumePlan = resume;
+    this.entryId = id;
+    if (id) this.imported = false;
+    this.tab = index;
+    if (index === 0) this.refresh();
+  }
 
-        Button('试听与跟唱 · ' + SONGS[this.selected].title)
-          .width('100%').height(52).backgroundColor('#563384')
-          .onClick(() => {
-            this.stopSample();
-            this.getUIContext().getRouter().pushUrl({
-              url: 'pages/ScorePage', params: { presetJson: JSON.stringify(songScore(SONGS[this.selected])) }
-            }).catch(() => { this.message = '无法打开所选曲目。'; });
-          })
-        Button('音阶训练 · 录音与节拍器')
-          .width('100%').height(48).backgroundColor('#155D56')
-          .onClick(() => {
-            this.stopSample();
-            this.getUIContext().getRouter().pushUrl({ url: 'pages/Index' })
-              .catch(() => { this.message = '无法打开音阶练习'; });
-          })
-        Button('导入曲谱')
-          .width('100%').height(48).fontSize(15).fontColor('#4D2C79')
-          .backgroundColor('#EDE3F9')
-          .onClick(() => {
-            this.stopSample();
-            this.getUIContext().getRouter().pushUrl({ url: 'pages/ScorePage' })
-              .catch(() => { this.message = '暂时无法打开曲谱页，请重试。'; });
-          })
-        Text('体验逐音分析').fontSize(20).fontWeight(FontWeight.Bold).fontColor('#241938')
-        Text('使用合成音频，比较标准演唱和尾音偏低时的反馈。').fontSize(14).fontColor('#62596B')
+  onPageShow(): void {
+    if (this.tab === 0) this.refresh();
+    else this.epoch++;
+  }
+
+  private async refresh(): Promise<void> {
+    const rev = ++this.revision;
+    this.loading = true;
+    this.failed = false;
+    try {
+      const data = await loadToday(this.getUIContext().getHostContext() as common.UIAbilityContext);
+      if (rev !== this.revision) return;
+      this.done = data.done.filter(v => v).length;
+      this.total = data.done.length;
+      let newest: PracticeSummary | undefined = undefined;
+      for (const item of data.all) {
+        if (!newest || item.atMs > newest.atMs) newest = item;
+      }
+      this.latest = newest;
+    } catch (_) {
+      this.failed = true;
+    } finally {
+      if (rev === this.revision) this.loading = false;
+    }
+  }
+
+  private go(url: string, params?: PracticeRoute): void {
+    this.stopSample();
+    this.message = '';
+    this.getUIContext().getRouter().pushUrl({ url: url, params: params })
+      .catch(() => { this.message = '页面打开失败，请重试。'; });
+  }
+
+  private showPanel(panel: string): void {
+    this.stopSample();
+    this.message = '';
+    this.panel = panel;
+  }
+
+  onBackPress(): boolean {
+    if (this.entryId) {
+      this.entryId = '';
+      return true;
+    }
+    if (this.panel === 'home') return false;
+    this.showPanel('home');
+    return true;
+  }
+
+  @Builder
+  shortcut(label: string, icon: Resource, action: () => void) {
+    Row({ space: 8 }) {
+      Image(icon).width(34).height(34).padding(6).borderRadius(11).backgroundColor(Palette.tint)
+      Text(label).layoutWeight(1).fontSize(15).fontColor(Palette.ink).fontWeight(FontWeight.Medium)
+      Text('›').fontSize(22).fontColor(Palette.ink)
+    }.width('100%').constraintSize({ minHeight: 58 }).padding({ left: 11, right: 12, top: 8, bottom: 8 })
+    .backgroundColor(Color.White).borderRadius(16).shadow({ radius: 12, color: '#09154837', offsetY: 4 })
+    .onClick(action).accessibilityGroup(true)
+  }
+
+  @Builder
+  heading(title: string, link: string, index: number) {
+    Row() {
+      Text(title).layoutWeight(1).fontSize(18).fontWeight(FontWeight.Bold).fontColor(Palette.ink)
+      Text(link + '  ›').fontSize(14).fontColor(Palette.muted).height(44).onClick(() => this.switchTab(index))
+    }.width('100%').margin({ top: 10 })
+  }
+
+  @Builder
+  planCard() {
+    Row({ space: 12 }) {
+      Stack() {
+        Progress({ value: this.done, total: this.total, type: ProgressType.Ring })
+          .color(Palette.green).backgroundColor('#EBEEEE').width(58).height(58).style({ strokeWidth: 5 })
+        Text(this.done + '/' + this.total).fontSize(14).fontWeight(FontWeight.Bold).fontColor(Palette.ink)
+      }
+      Column({ space: 4 }) {
+        Text('今日训练进度').fontSize(15).fontColor(Palette.ink).fontWeight(FontWeight.Bold)
+        Text(this.narrow ? '已完成 ' + this.done + ' 项' : '完成 ' + this.done + ' 项，共 ' + this.total + ' 项').fontSize(13).fontColor(Palette.muted)
+      }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+      Text(this.done === this.total ? '已完成' : this.done ? '继续练习' : '开始练习')
+        .fontSize(13).fontWeight(FontWeight.Medium).fontColor(Palette.strong)
+        .padding({ top: 10, bottom: 10, left: 12, right: 12 }).backgroundColor(Palette.tint).borderRadius(22)
+    }.width('100%').padding(12).backgroundColor(Color.White).borderRadius(16)
+    .accessibilityGroup(true).onClick(() => this.switchTab(1, this.done < this.total))
+  }
+
+  private detail(item: PracticeSummary): string {
+    const date = new Date(item.atMs);
+    const time = (date.getMonth() + 1) + '月' + date.getDate() + '日 ' +
+      date.getHours().toString().padStart(2, '0') + ':' + date.getMinutes().toString().padStart(2, '0');
+    return (item.pitch === null ? item.kind : '音准 ' + item.pitch + ' 分') + ' · ' + time;
+  }
+
+  @Builder
+  recent(item: PracticeSummary) {
+    Row({ space: 12 }) {
+      Image($r('app.media.ui_song')).width(44).height(44).padding(10).backgroundColor(Palette.tint).borderRadius(11)
+      Column({ space: 5 }) {
+        Text(item.title).fontSize(16).fontWeight(FontWeight.Bold).fontColor(Palette.ink)
+        Text(this.detail(item)).fontSize(13).fontColor(Palette.muted)
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      Text('›').fontSize(22).fontColor(Palette.ink)
+    }.width('100%').padding(15).borderRadius(16).backgroundColor(Color.White).accessibilityGroup(true)
+    .onClick(() => this.switchTab(2, false, item.id))
+  }
+
+  @Builder
+  home() {
+    Text('练习').fontSize(28).fontWeight(FontWeight.Bold).fontColor(Palette.ink).margin({ bottom: 16 })
+    Stack({ alignContent: Alignment.Start }) {
+      Image($r('app.media.ui_wave')).width('100%').height(156).objectFit(ImageFit.Fill)
+      Column({ space: 8 }) {
+      Text('开始练习').fontSize(26).fontWeight(FontWeight.Bold).fontColor(Palette.ink)
+      Text('选择曲目，开始练唱').fontSize(15).fontColor('#346655')
+      Button('选择曲目  →').backgroundColor(Palette.strong).fontColor(Color.White)
+        .fontSize(15).height(40).padding({ left: 22, right: 22 }).margin({ top: 6 })
+        .onClick(() => this.showPanel('songs'))
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(19)
+    }.width('100%').borderRadius(21).clip(true)
+    .linearGradient({ angle: 110, colors: [['#E0F7EA', 0], ['#8FE3C1', 1]] })
+
+    Text('训练方式').fontSize(18).fontWeight(FontWeight.Bold).fontColor(Palette.ink)
+      .margin({ top: 22, bottom: 10 })
+    if (this.narrow) {
+      this.shortcut('练唱曲目', $r('app.media.ui_song'), () => this.showPanel('songs'))
+      Column().height(9)
+      this.shortcut('音阶训练', $r('app.media.ui_scale'), () => this.go('pages/Index'))
+    } else {
+      Row({ space: 10 }) {
+        Column() {
+          this.shortcut('练唱曲目', $r('app.media.ui_song'), () => this.showPanel('songs'))
+        }.layoutWeight(1)
+        Column() {
+          this.shortcut('音阶训练', $r('app.media.ui_scale'), () => this.go('pages/Index'))
+        }.layoutWeight(1)
+      }.width('100%')
+    }
+    Column() {
+      this.shortcut('导入曲谱', $r('app.media.ui_sheet'), () => this.go('pages/ScorePage'))
+    }.width('100%').margin({ top: 9 })
+
+    this.heading('今日计划', '查看全部', 1)
+    if (this.loading || this.failed) {
+      this.placeholder()
+    } else if (this.total > 0) {
+      this.planCard()
+    } else {
+      Text('暂无训练任务').fontColor(Palette.muted)
+    }
+    this.heading('最近练习', '查看更多', 2)
+    if (this.loading || this.failed) {
+      this.placeholder()
+    } else if (this.latest) {
+      this.recent(this.latest)
+    } else {
+      this.shortcut('暂无记录，去练第一首歌', $r('app.media.ui_record'), () => this.showPanel('songs'))
+    }
+    Text('体验示例  ›').fontColor(Palette.muted).fontSize(14).height(48)
+      .onClick(() => this.showPanel('samples'))
+  }
+
+  @Builder
+  placeholder() {
+    Text(this.loading ? '正在读取…' : '暂时无法读取，点击重试').width('100%').padding(18)
+      .fontSize(14).fontColor(Palette.muted).backgroundColor(Color.White).borderRadius(14)
+      .onClick(() => { if (!this.loading) this.refresh(); })
+  }
+
+  @Builder
+  selection() {
+    Text('‹  返回').height(44).fontSize(16).fontColor(Palette.strong).onClick(() => this.showPanel('home'))
+    Text(this.panel === 'songs' ? '选择曲目' : '体验示例').fontColor(Palette.ink)
+      .fontSize(26).fontWeight(FontWeight.Bold).margin({ bottom: 12 })
+    Column({ space: 12 }) {
+      if (this.panel === 'songs') {
+        Text('内置曲目').fontColor(Palette.muted).fontSize(14)
+        ForEach(SONGS, (song: DemoSong) => {
+          practiceOption($r('app.media.ui_song'), song.title,
+            song.focus + ' · ' + songScore(song).bpm + ' BPM', () =>
+            this.go('pages/ScorePage', { presetJson: JSON.stringify(songScore(song)) }))
+        }, (song: DemoSong) => song.id)
+        Button('＋ 导入曲谱').width('100%').height(48).backgroundColor(Palette.strong)
+          .onClick(() => this.go('pages/ScorePage'))
+      } else {
+        Text('合成音频仅供体验，不计入练习记录和成就。').fontColor(Palette.muted).fontSize(14)
+        ForEach(SONGS, (song: DemoSong, index: number) => {
+          this.songOption(song, index)
+        }, (song: DemoSong) => song.id)
         Row({ space: 8 }) {
           Button('标准音高')
             .layoutWeight(1).height(44)
-            .fontColor(this.flatEnding ? '#4D2C79' : '#FFFFFF')
-            .backgroundColor(this.flatEnding ? '#EDE3F9' : '#563384')
+            .fontColor(this.flatEnding ? '#007A4B' : '#FFFFFF')
+            .backgroundColor(this.flatEnding ? '#EAF7F0' : '#007A4B')
             .onClick(() => {
               this.stopSample();
               this.flatEnding = false;
@@ -199,8 +358,8 @@ struct PracticePage {
             })
           Button('尾音偏低')
             .layoutWeight(1).height(44)
-            .fontColor(this.flatEnding ? '#FFFFFF' : '#4D2C79')
-            .backgroundColor(this.flatEnding ? '#563384' : '#EDE3F9')
+            .fontColor(this.flatEnding ? '#FFFFFF' : '#007A4B')
+            .backgroundColor(this.flatEnding ? '#007A4B' : '#EAF7F0')
             .onClick(() => {
               this.stopSample();
               this.flatEnding = true;
@@ -209,12 +368,12 @@ struct PracticePage {
         }
         .width('100%')
         Button(this.playing ? '停止播放' : '试听所选样本')
-          .width('100%').height(48).fontSize(15).fontColor('#4D2C79')
-          .backgroundColor('#EDE3F9')
+          .width('100%').height(48).fontSize(15).fontColor('#007A4B')
+          .backgroundColor('#EAF7F0')
           .onClick(() => { this.playSample(); })
         Button('分析测试样本  →')
           .width('100%').height(52).fontSize(16).fontWeight(FontWeight.Medium)
-          .backgroundColor('#563384').fontColor('#FFFFFF')
+          .backgroundColor('#007A4B').fontColor('#FFFFFF')
           .onClick(() => {
             this.stopSample();
             this.getUIContext().getRouter().pushUrl({
@@ -222,19 +381,36 @@ struct PracticePage {
               params: { songId: SONGS[this.selected].id, flatEnding: this.flatEnding }
             }).catch(() => { this.message = '暂时无法打开结果页，请重试。'; });
           })
-        if (this.message.length > 0) {
-          Text(this.message).fontSize(13).fontColor('#8D343C')
-        }
       }
-      .width('100%')
-      .constraintSize({ maxWidth: 480 })
-      .alignItems(HorizontalAlign.Start)
-      .padding({ left: 22, right: 22, top: 26, bottom: 28 })
-    }
-    .width('100%')
-    .height('100%')
-    .align(Alignment.Top)
-    .backgroundColor('#F8F5EF')
-    .scrollBar(BarState.Off)
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  build() {
+    Column() {
+      if (this.tab === 1) {
+        DailyPage({ epoch: this.epoch, resumePlan: this.resumePlan }).layoutWeight(1)
+      } else if (this.tab === 2) {
+        HistoryPage({ epoch: this.epoch, imported: $imported, entryId: $entryId,
+          practice: () => this.switchTab(0) }).layoutWeight(1)
+      } else {
+        Scroll() {
+          Column() {
+            if (this.panel === 'home') {
+              this.home()
+            } else {
+              this.selection()
+            }
+            if (this.message) {
+              Text(this.message).fontSize(14).fontColor('#963D3D')
+            }
+          }.width('100%').constraintSize({ maxWidth: 520 }).alignItems(HorizontalAlign.Start)
+          .padding({ left: 16, right: 16, top: 18, bottom: 16 })
+          .onAreaChange((_, area) => { this.narrow = Number(area.width) < 352; })
+        }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
+      }
+      if (this.panel === 'home' && !this.entryId) {
+        PracticeNav({ active: this.tab, select: (index: number) => this.switchTab(index) })
+      }
+    }.height('100%').width('100%').backgroundColor(Palette.page)
   }
 }

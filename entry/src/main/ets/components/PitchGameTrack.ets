@@ -72,7 +72,7 @@ export struct PitchGameTrack {
     ctx.arcTo(x, y + height, x, y, radius);
     ctx.arcTo(x, y, x + width, y, radius);
     ctx.closePath();
-    ctx.fillStyle = active ? '#38D9E6' : '#237D91';
+    ctx.fillStyle = active ? '#82DDB5' : '#A0A9AE';
     ctx.fill();
   }
 
@@ -94,7 +94,7 @@ export struct PitchGameTrack {
         this.maxMidi = Math.ceil(pitch / 12) * 12 + 1;
       }
     }
-    const left = 36;
+    const left = 39;
     const right = ctx.width - 12;
     const top = 12;
     const height = ctx.height - 36;
@@ -105,16 +105,20 @@ export struct PitchGameTrack {
     const visibleEnd = this.frame.timeMs + LOOK_AHEAD_MS;
 
     ctx.clearRect(0, 0, ctx.width, ctx.height);
-    ctx.font = '10vp sans-serif';
+    ctx.font = '11vp sans-serif';
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#9BAECC';
-    ctx.strokeStyle = '#23314A';
+    ctx.fillStyle = '#546960';
+    ctx.strokeStyle = '#E0EAE6';
     ctx.lineWidth = 1;
     ctx.beginPath();
+    let previousLabelY = Infinity;
     this.ticks.forEach((midiPitch: number, index: number) => {
       const y = this.pitchY(midiPitch, top, height);
-      ctx.fillText(this.labels[index], left - 7, y);
+      if (previousLabelY - y >= 14) {
+        ctx.fillText(this.labels[index], left - 6, y);
+        previousLabelY = y;
+      }
       ctx.moveTo(left, y);
       ctx.lineTo(right, y);
     });
@@ -128,7 +132,9 @@ export struct PitchGameTrack {
     const step = beatMs(bpm);
     const pulse = this.frame.playing ? beatPulse(this.frame.timeMs, bpm) : 0;
     ctx.beginPath();
-    ctx.strokeStyle = '#223952';
+    ctx.fillStyle = '#11009D60';
+    ctx.fillRect(hitX - 6, top, 12, height);
+    ctx.strokeStyle = '#DCE9E3';
     for (let beat = Math.max(0, Math.ceil(visibleStart / step)); beat * step <= visibleEnd; beat++) {
       const x = this.timeX(beat * step, hitX, scale);
       ctx.moveTo(x, top);
@@ -142,10 +148,10 @@ export struct PitchGameTrack {
       const from = this.timeX(note.startMs, hitX, scale);
       const to = this.timeX(note.endMs, hitX, scale);
       this.noteBar(from, this.pitchY(note.midiPitch, top, height) - 6,
-        Math.max(2, to - from), note.startMs <= this.frame.timeMs && this.frame.timeMs < note.endMs);
+        Math.max(2, to - from - 2), note.startMs <= this.frame.timeMs && this.frame.timeMs < note.endMs);
     });
 
-    ctx.strokeStyle = '#38D9E6';
+    ctx.strokeStyle = '#007A4B';
     ctx.lineWidth = 1.2 + 1.5 * pulse;
     ctx.beginPath();
     ctx.moveTo(hitX, top);
@@ -156,10 +162,10 @@ export struct PitchGameTrack {
     ctx.restore();
 
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#A7DFE8';
+    ctx.fillStyle = '#007A4B';
     ctx.fillText('判定线', hitX, ctx.height - 12);
     if (this.frame.playing) {
-      ctx.fillStyle = pulse > 0.2 ? '#38D9E6' : '#8AA0BC';
+      ctx.fillStyle = pulse > 0.2 ? '#007A4B' : '#586B63';
       ctx.beginPath();
       ctx.arc(right - 57, ctx.height - 12, 2 + 2 * pulse, 0, 2 * Math.PI);
       ctx.fill();
@@ -177,7 +183,7 @@ export struct PitchGameTrack {
     }
     const ctx = this.context;
     const y = this.pitchY(this.frame.hitMidi, top, height);
-    const color = grade === 'Miss' ? '#FB923C' : grade === 'Good' ? '#38D9E6' : '#4ADE80';
+    const color = grade === 'Miss' ? '#A74816' : grade === 'Good' ? '#007A4B' : '#006646';
     ctx.save();
     ctx.globalAlpha = Math.min(1, strength * 1.7);
     if (grade !== 'Miss') {
@@ -224,13 +230,23 @@ export struct PitchGameTrack {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     ctx.lineWidth = 2.6;
-    ctx.strokeStyle = '#C084FC';
+    ctx.strokeStyle = '#009D60';
     ctx.beginPath();
+    let noteIndex = 0;
     for (const point of this.frame.points) {
       if (point.timeMs > this.frame.timeMs) {
         break;
       }
       if (point.timeMs < visibleStart) {
+        continue;
+      }
+      // A sustained sound across a scored rest must not join the two phrases.
+      while (noteIndex < this.notes.length && this.notes[noteIndex].endMs <= point.timeMs) {
+        const end = this.notes[noteIndex++].endMs;
+        if (noteIndex < this.notes.length && this.notes[noteIndex].startMs > end) previous = -Infinity;
+      }
+      if (noteIndex >= this.notes.length || point.timeMs < this.notes[noteIndex].startMs) {
+        previous = -Infinity;
         continue;
       }
       // An unvoiced frame explicitly breaks the trace, even with consecutive timestamps.
@@ -249,7 +265,7 @@ export struct PitchGameTrack {
     }
     ctx.stroke();
     if (this.frame.timeMs - previous <= MAX_TRACE_GAP_MS) {
-      ctx.fillStyle = '#C084FC';
+      ctx.fillStyle = '#009D60';
       ctx.beginPath();
       ctx.arc(lastX, lastY, 4, 0, Math.PI * 2);
       ctx.fill();
@@ -259,8 +275,8 @@ export struct PitchGameTrack {
   build() {
     Canvas(this.context)
       .width('100%')
-      .height(294)
-      .backgroundColor('#10192D')
+      .height(254)
+      .backgroundColor('#F8FBFA')
       .borderRadius(14)
       .onReady(() => {
         this.ready = true;

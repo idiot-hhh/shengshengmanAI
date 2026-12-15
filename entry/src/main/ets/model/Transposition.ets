@@ -97,6 +97,10 @@ class PracticeRange {
     }
   }
 
+  measured(): PitchRange | undefined {
+    return this.range ? { lowMidi: this.range.lowMidi, highMidi: this.range.highMidi } : undefined;
+  }
+
   clear(): void {
     this.range = undefined;
   }

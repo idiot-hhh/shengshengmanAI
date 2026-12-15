@@ -1,11 +1,11 @@
 import { PracticeSummary, primaryLabel, primaryValue, trendChange } from '../model/PracticeHistory';
 
-const PITCH_COLOR = '#6943AC';
-const RHYTHM_COLOR = '#137565';
+import { Palette } from './PracticeNav';
 
 @Component
 export struct HistoryTrend {
   @Prop @Watch('draw') items: PracticeSummary[] = [];
+  @State @Watch('draw') private rhythm: boolean = false;
   private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
   private ready: boolean = false;
 
@@ -43,7 +43,7 @@ export struct HistoryTrend {
         ctx.stroke();
       }
       ctx.beginPath();
-      ctx.arc(x, y, rhythm ? 2.5 : 4, 0, Math.PI * 2);
+      ctx.arc(x, y, 4, 0, Math.PI * 2);
       ctx.fill();
       previous = true;
       px = x;
@@ -60,8 +60,8 @@ export struct HistoryTrend {
     ctx.font = '11vp sans-serif';
     ctx.textBaseline = 'middle';
     ctx.lineWidth = 1;
-    ctx.fillStyle = '#756A85';
-    ctx.strokeStyle = '#E7E2EC';
+    ctx.fillStyle = '#686C73';
+    ctx.strokeStyle = '#E1EBE6';
     for (let i = 0; i < 3; i++) {
       const y = 10 + (ctx.height - 20) * i / 2;
       ctx.fillText((100 - i * 50).toString(), 0, y);
@@ -70,28 +70,46 @@ export struct HistoryTrend {
       ctx.lineTo(ctx.width - 6, y);
       ctx.stroke();
     }
-    this.line(false, PITCH_COLOR);
-    this.line(true, RHYTHM_COLOR);
+    this.line(this.rhythm, this.rhythm ? '#1F7082' : Palette.strong);
+  }
+
+  private count(rhythm: boolean): number {
+    return this.items.filter((v: PracticeSummary) => (rhythm ? v.rhythm : primaryValue(v)) !== null).length;
+  }
+
+  @Builder
+  option(name: string, rhythm: boolean) {
+    Button(name).height(40).layoutWeight(1).fontSize(14)
+      .backgroundColor(this.rhythm === rhythm ? Palette.strong : Palette.tint)
+      .fontColor(this.rhythm === rhythm ? Color.White : Palette.strong)
+      .onClick(() => { this.rhythm = rhythm; })
   }
 
   build() {
-    Column({ space: 8 }) {
-      Text('成长曲线').fontSize(18).fontWeight(FontWeight.Bold).fontColor('#241938')
+    Column({ space: 9 }) {
+      Text('练习趋势').fontSize(18).fontWeight(FontWeight.Bold).fontColor(Palette.ink)
       if (this.items.length >= 2) {
-        Text('同一练习最近 ' + this.items.length + ' 次，按时间从左到右。变化与图中第一次比较。')
-          .fontSize(13).lineHeight(20).fontColor('#62596B')
-        Canvas(this.ctx).height(118).width('100%')
-          .onReady(() => { this.ready = true; this.draw(); })
-          .onAreaChange(() => this.draw())
-        Text(this.label(false)).fontSize(15).fontColor(PITCH_COLOR)
-        if (this.items[this.items.length - 1].rhythm !== null) {
-          Text(this.label(true)).fontSize(15).fontColor(RHYTHM_COLOR)
+        Text(this.items[this.items.length - 1].title + '  ·  同类最近 ' + this.items.length + ' 次')
+          .fontSize(14).fontColor(Palette.muted)
+        if (this.count(true) > 0) {
+          Row({ space: 8 }) {
+            this.option(primaryLabel(this.items[this.items.length - 1]), false)
+            this.option('节奏分', true)
+          }.width('100%')
+        }
+        if (this.count(this.rhythm) >= 2) {
+          Text(this.label(this.rhythm)).fontSize(16).fontWeight(FontWeight.Bold)
+            .fontColor(this.rhythm ? '#1F7082' : Palette.strong)
+          Canvas(this.ctx).height(108).width('100%')
+            .onReady(() => { this.ready = true; this.draw(); })
+            .onAreaChange(() => this.draw())
+          Text('从左到右按练习时间排列，变化量与图中首次对比。').fontSize(13).lineHeight(19).fontColor(Palette.muted)
+        } else {
+          Text('该指标不足两次有效结果，暂时无法比较。').fontSize(14).fontColor(Palette.muted)
         }
       } else {
-        Text('再完成一次同调、同速的练习，就能看到变化。')
-          .fontSize(14).fontColor('#62596B')
+        Text('再完成一次同调、同速的练习，就能看到变化。').fontSize(14).lineHeight(21).fontColor(Palette.muted)
       }
-    }
-    .width('100%').alignItems(HorizontalAlign.Start).backgroundColor('#FFFFFF').padding(18).borderRadius(18)
+    }.width('100%').alignItems(HorizontalAlign.Start).backgroundColor(Color.White).padding(16).borderRadius(18)
   }
 }

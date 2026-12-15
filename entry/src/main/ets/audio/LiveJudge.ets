@@ -16,7 +16,8 @@ export interface GameMark {
 }
 
 const MIN_COVERAGE = 0.6;
-const LIMITS = [25, 50, 100];
+export const MATCH_CENTS = 25;
+const LIMITS = [MATCH_CENTS, 50, 100];
 const GRADES = ['Perfect', 'Great', 'Good', 'Miss'];
 const POINTS = [100, 80, 50, 0];
 

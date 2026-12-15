@@ -1,6 +1,8 @@
 import { PitchResult, noteName } from '../audio/PitchResult';
 
-const BEAT_SECONDS = 0.75;
+import { BEAT_MS } from '../audio/PracticeAudio';
+
+const BEAT_SECONDS = BEAT_MS / 1000;
 
 @Component
 export struct PitchChart {
@@ -68,8 +70,8 @@ export struct PitchChart {
     }
     ctx.setLineDash([]);
 
-    ctx.strokeStyle = '#684692';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#A0A4AB';
+    ctx.lineWidth = 5;
     for (const note of this.result.notes) {
       ctx.beginPath();
       ctx.moveTo(x(note.expected), y(note.midi));
@@ -77,8 +79,9 @@ export struct PitchChart {
       ctx.stroke();
     }
 
-    ctx.strokeStyle = '#146C53';
-    ctx.fillStyle = '#146C53';
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#009D60';
+    ctx.fillStyle = '#009D60';
     ctx.beginPath();
     let previousTime = -1;
     for (const point of this.result.points) {

@@ -423,6 +423,7 @@ assert.ok(Math.abs(noiseTest.rhythm.notes[1].durationMs) < 50);
 assert.equal(noiseTest.rhythm.notes[2].onsetMs,180);
 const slowFocus = createDrill(timeScore, 3, 170, 'live', 'context', 75);
 slowFocus.timingKind = 'rhythm';
+assert.match(compareFocus(slowFocus, { ...tuned, rhythm: undefined }, 'live'), /无法比较/);
 slowFocus.beforeBeatMs = 500;
 assert.match(compareFocus(slowFocus,liveTime(slowFocus.score,slowFocus.score),'live'),/缩小 0.34 拍/);
 const shortFocus = createDrill(timeScore, 3, -190, 'live','single',75);

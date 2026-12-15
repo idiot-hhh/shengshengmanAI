@@ -68,23 +68,23 @@ export struct CoachCard {
   build() {
     if (this.feedback) {
       Column({ space: 8 }) {
-        Text('练习教练')
+        Text('练习建议')
           .fontSize(18)
           .fontWeight(FontWeight.Medium)
           .fontColor('#15372D')
         Text(this.feedback.observation)
-          .fontSize(15)
+          .fontSize(16).lineHeight(23).fontColor('#123F30')
           .fontWeight(FontWeight.Medium)
         Text(this.exercise ? 'AI 练法' : '本地练法')
           .fontSize(12)
           .fontColor('#405951')
         Text(this.exercise || this.feedback.exercise)
-          .fontSize(14)
+          .fontSize(14).lineHeight(22)
           .fontColor('#405951')
         if (this.feedback.finding && !this.exercise) {
           Button(this.loading ? '正在生成…' : '生成 AI 练习建议')
             .enabled(!this.loading)
-            .backgroundColor('#245744')
+            .backgroundColor('#FFFFFF').fontColor('#007A4B').fontSize(14)
             .onClick(() => this.askCoach())
         }
         if (this.message) {
@@ -96,15 +96,15 @@ export struct CoachCard {
           Button((this.planned ? '按 AI 方案练习' :
             this.feedback.finding.kind === 'rhythm' || this.feedback.finding.kind === 'duration' ? '慢练节奏' : '慢练错音') +
             (this.scope === 'single' ? ' · 单音' : ' · 带相邻音'))
-            .width('100%').height(46).backgroundColor('#563384').enabled(!this.loading)
+            .width('100%').height(46).backgroundColor('#007A4B').fontColor(Color.White)
             .onClick(() => { this.onDrill?.(this.scope, this.percent); })
         }
       }
       .width('100%')
       .alignItems(HorizontalAlign.Start)
-      .padding(13)
-      .backgroundColor('#F8FBF9')
-      .borderRadius(12)
+      .padding(16)
+      .backgroundColor('#E0F5EB')
+      .borderRadius(18)
     }
   }
 }

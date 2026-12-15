@@ -1,13 +1,15 @@
+import { Palette } from '../components/PracticeNav';
 import { common } from '@kit.AbilityKit';
-import { util } from '@kit.ArkTS';
+import { loadToday } from '../model/Today';
 import { dailyCoach } from '../audio/CoachFeedback';
 import { practiceHistory } from '../model/HistoryStore';
-import { Achievement, DailyPlan, Lesson, achievements, localDay, makeDailyPlan, progressFor,
+import { Achievement, DailyPlan, Lesson, achievements, localDay,
   topic, withGuidance } from '../model/DailyPlan';
 
-@Entry
 @Component
-struct DailyPage {
+export struct DailyPage {
+  @Prop @Watch('refresh') epoch: number;
+  resumePlan: boolean = false;
   @State private plan?: DailyPlan = undefined;
   @State private done: boolean[] = [];
   @State private awards: Achievement = { level: 1, xp: 0, badges: [] };
@@ -19,32 +21,32 @@ struct DailyPage {
     return this.getUIContext().getHostContext() as common.UIAbilityContext;
   }
 
-  onPageShow(): void {
+  aboutToAppear(): void {
     this.refresh();
   }
 
-  onPageHide(): void {
+  aboutToDisappear(): void {
     this.revision++;
   }
 
   private async refresh(): Promise<void> {
+    const resume = this.resumePlan;
+    this.resumePlan = false;
     const rev = ++this.revision;
     this.busy = true;
     this.message = '';
     try {
       const host = this.host();
-      const now = Date.now();
-      const day = localDay(now);
-      const saved = await practiceHistory.savedPlan(host, day);
-      const all = await practiceHistory.allPractice(host);
-      const recent = await practiceHistory.recent(host, now);
+      const today = await loadToday(host);
       if (this.revision !== rev) return;
-      const active = saved && (progressFor(saved, all).includes(true) ||
-        saved.inputs.join(',') === recent.map(item => item.summary.id).join(','));
-      const plan = saved && active ? saved : makeDailyPlan(util.generateRandomUUID(), day, recent);
-      this.awards = achievements(all);
-      this.done = progressFor(plan, all);
-      this.plan = plan;
+      this.awards = achievements(today.all);
+      this.done = today.done;
+      this.plan = today.plan;
+      const index = today.done.indexOf(false);
+      if (resume && index >= 0) {
+        this.busy = false;
+        await this.start(today.plan.steps[index]);
+      }
     } catch (_) {
       this.message = '读取历史失败，请返回后重试。';
     } finally {
@@ -60,7 +62,9 @@ struct DailyPage {
     }
     this.busy = true;
     try {
+      const revision = this.revision;
       await practiceHistory.savePlan(this.host(), this.plan);
+      if (revision !== this.revision) return;
       await this.getUIContext().getRouter().pushUrl({ url: 'pages/ScorePage',
         params: { presetJson: JSON.stringify(step.score), lesson: step.key } });
     } catch (_) {
@@ -84,6 +88,7 @@ struct DailyPage {
       const next = withGuidance(plan, await dailyCoach(plan.evidence));
       if (rev !== this.revision) return;
       await practiceHistory.savePlan(this.host(), next);
+      if (rev !== this.revision) return;
       this.plan = next;
       this.message = '';
     } catch (_) {
@@ -101,65 +106,101 @@ struct DailyPage {
     return parts.length ? '同类练习 ' + e.comparable + ' 次的变化  ·  ' + parts.join('  ·  ') : '';
   }
 
+  private completed(): number {
+    return this.done.filter((v: boolean) => v).length;
+  }
+
   @Builder
   content(plan: DailyPlan) {
-    Column({ space: 9 }) {
-      Text(plan.day + '    /    ' + (plan.ai ? 'DeepSeek 练法' : '本地计划')).fontSize(13).fontColor('#F5D99E')
-      Text(topic(plan.evidence)).fontSize(24).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
-      Text(plan.evidence.attempts === 0 ? '先用短句建立基线。完成麦克风练习后，后续计划会参考你的表现。' :
+    Row({ space: 12 }) {
+      Column({ space: 8 }) {
+        Text(plan.ai ? '今日主题  ·  DeepSeek 练法' : '今日主题  ·  本地计划').fontSize(13).fontColor('#C4EFDA')
+        Text(topic(plan.evidence)).fontSize(22).fontWeight(FontWeight.Bold).fontColor(Color.White)
+        Text(this.done.includes(false) ? '下一项  ·  ' + plan.steps[this.done.indexOf(false)].title : '今日任务已完成')
+          .fontSize(14).fontColor(Color.White)
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      Stack() {
+        Progress({ value: this.completed(), total: plan.steps.length, type: ProgressType.Ring })
+          .width(82).height(82).color('#8AF1BD').backgroundColor('#478879').style({ strokeWidth: 7 })
+        Text(this.completed() + ' / ' + plan.steps.length).fontSize(18).fontWeight(FontWeight.Bold).fontColor(Color.White)
+      }
+    }.width('100%').padding(18).linearGradient({ angle: 120, colors: [['#093E36', 0], ['#087657', 1]] }).borderRadius(20)
+    Column({ space: 6 }) {
+      Text('为什么这样练').fontSize(16).fontWeight(FontWeight.Bold).fontColor(Palette.ink)
+      Text(plan.evidence.attempts === 0 ? '先用短句熟悉音高和节拍。完成麦克风练习后，后续计划会参考你的表现。' :
         '近 30 天最近 ' + plan.evidence.attempts + ' 次练习中，' + (plan.evidence.occurrences ?
         plan.evidence.occurrences + ' 次出现这一问题。' : '没有发现明显偏差。'))
-        .fontSize(15).lineHeight(23).fontColor('#E9DDFB')
+        .fontSize(14).lineHeight(21).fontColor('#31554A')
       if (this.change(plan)) {
-        Text(this.change(plan)).fontSize(14).fontColor('#E9DDFB')
+        Text(this.change(plan)).fontSize(13).fontColor(Palette.strong)
       }
-      Progress({ value: this.done.filter((v: boolean) => v).length, total: 3, type: ProgressType.Linear })
-        .color('#77DEBB').backgroundColor('#594777').width('100%')
-      Text('已完成 ' + this.done.filter((v: boolean) => v).length + ' / 3  ·  麦克风跟唱覆盖率达到 60% 计入')
-        .fontSize(13).fontColor('#FFFFFF')
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(20).backgroundColor('#352064').borderRadius(20)
-    if (!plan.ai && plan.evidence.attempts > 0 && !this.done.includes(true)) {
-      Button('让 DeepSeek 调整练法').width('100%').enabled(!this.busy).backgroundColor('#155D56')
-        .onClick(() => this.improve())
-      Text('仅发送汇总次数、目标音、偏差、分数变化，不含曲名和录音。').fontSize(13).fontColor('#62596B')
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(15).backgroundColor('#E1F2EB').borderRadius(16)
+    Text('今日任务').fontSize(19).fontWeight(FontWeight.Bold).fontColor(Palette.ink)
+    Column({ space: 8 }) {
+      ForEach(plan.steps, (step: Lesson, i: number) => {
+        Row({ space: 10 }) {
+          Text(this.done[i] ? '✓' : '0' + (i + 1)).fontSize(14).fontWeight(FontWeight.Bold)
+            .fontColor(i === this.done.indexOf(false) ? Color.White : Palette.strong)
+            .backgroundColor(i === this.done.indexOf(false) ? Palette.strong : Palette.tint)
+            .borderRadius(16).width(32).height(32).textAlign(TextAlign.Center)
+          Column({ space: 4 }) {
+            Text(step.title + (this.done[i] ? '  ·  已完成' : '')).fontSize(16).fontWeight(FontWeight.Bold).fontColor(Palette.ink)
+            Text(step.score.title + '  ·  ' + step.score.bpm + ' BPM').fontSize(13).fontColor(Palette.muted)
+            Text(step.instruction).fontSize(14).lineHeight(20).fontColor('#31554A')
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          Text('›').fontSize(22).fontColor(Palette.strong)
+        }.width('100%').padding(13).borderRadius(16).backgroundColor(Color.White)
+        .border({ width: 1, color: i === this.done.indexOf(false) ? Palette.green : Color.Transparent })
+        .enabled(!this.busy).onClick(() => this.start(step))
+      }, (step: Lesson, i: number) => step.key + step.instruction + this.done[i] + step.score.bpm + this.done.indexOf(false))
+    }.width('100%')
+    Text('麦克风跟唱覆盖率达到 60% 计入完成。可点选任意任务重练。').fontSize(13).lineHeight(20).fontColor(Palette.muted)
+    if (this.done.includes(false)) {
+      Button(this.done.includes(true) ? '继续训练  →' : '开始训练  →').width('100%').height(48)
+        .backgroundColor(Palette.strong).enabled(!this.busy).onClick(() => this.start(plan.steps[this.done.indexOf(false)]))
     }
-    ForEach(plan.steps, (step: Lesson, i: number) => {
-      Column({ space: 8 }) {
-        Text((i + 1) + '   ' + step.title + '  ·  ' + step.score.bpm + ' BPM')
-          .fontSize(17).fontWeight(FontWeight.Bold).fontColor('#241938')
-        Text(step.score.title).fontSize(14).fontColor('#155D56')
-        Text(step.instruction).fontSize(15).lineHeight(22).fontColor('#62596B')
-        Button(this.done[i] ? '已完成 · 再练一次' : '听示范并跟唱  ›')
-          .backgroundColor(this.done[i] ? '#155D56' : '#563384').width('100%').enabled(!this.busy)
-          .onClick(() => this.start(step))
-      }.width('100%').alignItems(HorizontalAlign.Start).backgroundColor('#FFFFFF').padding(16).borderRadius(18)
-    }, (step: Lesson, i: number) => step.key + step.instruction + this.done[i] + step.score.bpm)
+    if (!plan.ai && plan.evidence.attempts > 0 && !this.done.includes(true)) {
+      Button('让 DeepSeek 调整练法').width('100%').enabled(!this.busy).backgroundColor(Palette.tint)
+        .fontColor(Palette.strong).onClick(() => this.improve())
+      Text('仅发送汇总次数、目标音、偏差、分数变化，不含曲名和录音。').fontSize(13).fontColor(Palette.muted)
+    }
+    Column({ space: 10 }) {
+      Row() {
+        Text('练习成就   Lv.' + this.awards.level).fontSize(18).fontWeight(FontWeight.Bold).fontColor(Palette.ink)
+        Blank()
+        Text(this.awards.xp + ' XP').fontSize(15).fontWeight(FontWeight.Bold).fontColor(Palette.strong)
+      }.width('100%')
+      Progress({ value: this.awards.xp % 100, total: 100, type: ProgressType.Linear })
+        .color(Palette.green).backgroundColor(Palette.tint).width('100%')
+      Text(this.awards.badges.length ? this.awards.badges.join('  ·  ') : '完成首次有效练习，解锁「初试啼声」。')
+        .fontSize(15).fontColor(Palette.strong)
+      Text('每次有效练习 +10，每个练习日另加 20，每 100 XP 升一级。导入与合成样本不计入。')
+        .fontSize(13).lineHeight(20).fontColor(Palette.muted)
+    }.width('100%').alignItems(HorizontalAlign.Start).backgroundColor(Color.White).padding(16).borderRadius(18)
   }
 
   build() {
     Scroll() {
       Column({ space: 14 }) {
-        Row({ space: 14 }) {
-          Button('‹ 返回').backgroundColor('#EDE3F9').fontColor('#4D2C79')
-            .onClick(() => this.getUIContext().getRouter().back())
-          Text('今日计划').fontSize(23).fontWeight(FontWeight.Bold).fontColor('#241938')
-        }
+        Row() {
+          Text('计划').fontSize(28).fontWeight(FontWeight.Bold).fontColor(Palette.ink)
+          Blank()
+          if (this.plan) {
+            Text(this.plan.day).fontSize(14).fontColor(Palette.muted)
+          }
+        }.width('100%')
         if (this.message) {
-          Text(this.message).fontSize(14).fontColor('#8D343C')
+          Text(this.message).fontSize(14).fontColor(this.busy ? Palette.muted : '#8D343C')
         }
         if (this.plan) {
           this.content(this.plan)
+        } else if (this.busy) {
+          LoadingProgress().width(32).height(32).color(Palette.strong)
+        } else {
+          Button('重新加载').backgroundColor(Palette.strong).onClick(() => this.refresh())
         }
-        Column({ space: 8 }) {
-          Text('练习成就   Lv.' + this.awards.level + '  ·  ' + this.awards.xp + ' XP')
-            .fontSize(18).fontWeight(FontWeight.Bold).fontColor('#15372D')
-          Progress({ value: this.awards.xp % 100, total: 100, type: ProgressType.Linear }).color('#155D56')
-          Text(this.awards.badges.length ? this.awards.badges.join('  ·  ') : '完成首次有效练习，解锁「初试啼声」。')
-            .fontSize(15).fontColor('#155D56')
-          Text('每次有效练习 +10，每个练习日另加 20，每 100 XP 升一级。导入与合成样本不计入。')
-            .fontSize(13).lineHeight(20).fontColor('#31554A')
-        }.width('100%').alignItems(HorizontalAlign.Start).backgroundColor('#E1F2EB').padding(18).borderRadius(18)
-      }.width('100%').constraintSize({ maxWidth: 480 }).alignItems(HorizontalAlign.Start).padding(20)
-    }.width('100%').height('100%').backgroundColor('#F8F5EF').align(Alignment.Top)
+      }.width('100%').constraintSize({ maxWidth: 520 }).alignItems(HorizontalAlign.Start)
+      .padding({ left: 16, right: 16, top: 18, bottom: 24 })
+    }.width('100%').height('100%').align(Alignment.Top).scrollBar(BarState.Off).backgroundColor(Palette.page)
   }
 }

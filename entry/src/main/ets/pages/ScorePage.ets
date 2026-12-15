@@ -1,3 +1,5 @@
+import { practiceOption, ScoreHeading } from '../components/PracticeCards';
+import { Palette } from '../components/PracticeNav';
 import { common } from '@kit.AbilityKit';
 import { convertxml, util } from '@kit.ArkTS';
 import { fileIo, picker } from '@kit.CoreFileKit';
@@ -15,6 +17,8 @@ interface ScoreParams {
   lesson?: string;
   presetJson?: string;
   drillJson?: string;
+  originalJson?: string;
+  keyLabel?: string;
 }
 
 const MAX_FILE: number = 512 * 1024;
@@ -29,6 +33,11 @@ struct ScorePage {
   @State message: string = '';
   @State fromImage: boolean = false;
   @State confirmed: boolean = false;
+  @State private elapsedMs: number = 0;
+  @State private original: boolean = false;
+  private originalJson: string = '';
+  private originalLabel: string = '';
+  private scroll: Scroller = new Scroller();
   private canvas: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
   private player?: media.AVPlayer;
   private generation: number = 0;
@@ -47,6 +56,8 @@ struct ScorePage {
     const params = this.getUIContext().getRouter().getParams() as ScoreParams | undefined;
     if (params?.drillJson) {
       const drill = JSON.parse(params.drillJson) as FocusDrill;
+      this.originalJson = params.originalJson ?? '';
+      this.originalLabel = params.keyLabel ?? '原曲';
       this.drill = drill;
       this.score = drill.score;
     } else if (params?.presetJson) {
@@ -207,6 +218,12 @@ struct ScorePage {
 
   private confirmImage(): void {
     if (this.score) {
+      if (!this.score.events.some((e: ScoreEvent) => e.midi !== null)) {
+        this.message = '请保留至少一个有音高的音符。';
+        return;
+      }
+      this.message = '';
+      this.scroll.scrollEdge(Edge.Top);
       this.plan = practiceRange.prepare(this.score);
       this.confirmed = true;
       this.draw();
@@ -215,7 +232,7 @@ struct ScorePage {
 
   // The correction list retains original pitches. A drill already has the report's key.
   private practiceScore(): ImportedScore | null {
-    return this.confirmed && this.plan ? this.plan.score : this.score;
+    return this.confirmed && !this.original && this.plan ? this.plan.score : this.score;
   }
 
   private beats(event: ScoreEvent): number {
@@ -226,15 +243,15 @@ struct ScorePage {
   reviewEvent(event: ScoreEvent, index: number) {
     Column({ space: 4 }) {
       Text('第 ' + (index + 1) + ' 段 · ' + (event.midi === null ? '休止' : noteName(event.midi)) +
-        ' · ' + this.beats(event) + ' 拍').fontSize(15).fontColor('#241938')
+        ' · ' + this.beats(event) + ' 拍').fontSize(15).fontColor('#122C26')
       Row({ space: 5 }) {
-        Button('降半音').fontSize(12).height(34).enabled(!this.playing && event.midi !== null && event.midi > 21)
+        Button('降半音').layoutWeight(1).padding(0).fontSize(12).height(38).backgroundColor(Palette.tint).fontColor(Palette.strong).enabled(!this.playing && event.midi !== null && event.midi > 21)
           .onClick(() => { this.revise(index, (event.midi ?? 60) - 1, this.beats(event)); })
-        Button('升半音').fontSize(12).height(34).enabled(!this.playing && event.midi !== null && event.midi < 108)
+        Button('升半音').layoutWeight(1).padding(0).fontSize(12).height(38).backgroundColor(Palette.tint).fontColor(Palette.strong).enabled(!this.playing && event.midi !== null && event.midi < 108)
           .onClick(() => { this.revise(index, (event.midi ?? 60) + 1, this.beats(event)); })
-        Button(event.midi === null ? '改为 C4' : '改为休止').fontSize(12).height(34).enabled(!this.playing)
+        Button(event.midi === null ? '改为 C4' : '改为休止').layoutWeight(1).padding(0).fontSize(12).height(38).backgroundColor(Palette.tint).fontColor(Palette.strong).enabled(!this.playing)
           .onClick(() => { this.revise(index, event.midi === null ? 60 : null, this.beats(event)); })
-        Button('改拍数').fontSize(12).height(34).enabled(!this.playing)
+        Button('改拍数').layoutWeight(1).padding(0).fontSize(12).height(38).backgroundColor(Palette.tint).fontColor(Palette.strong).enabled(!this.playing)
           .onClick(() => { this.revise(index, event.midi, this.beats(event) >= 2 ? 0.5 : this.beats(event) * 2); })
       }
       .width('100%')
@@ -255,6 +272,7 @@ struct ScorePage {
     this.file = undefined;
     this.path = '';
     this.playing = false;
+    this.elapsedMs = 0;
     this.current = -1;
     this.draw();
     this.dispose(player, file, path);
@@ -335,6 +353,7 @@ struct ScorePage {
   private advance(milliseconds: number): void {
     const score = this.practiceScore();
     if (score) {
+      this.elapsedMs = Math.max(0, milliseconds);
       const index = activeEvent(score.events, milliseconds / 1000);
       if (index !== this.current) {
         this.current = index;
@@ -349,7 +368,7 @@ struct ScorePage {
       return '正在播放第 ' + (this.current + 1) + ' 段 · ' +
         (event.midi === null ? '休止' : noteName(event.midi));
     }
-    if (this.confirmed && this.plan && (this.plan.semitones !== 0 || this.plan.outsideNotes > 0)) {
+    if (this.confirmed && !this.original && this.plan && (this.plan.semitones !== 0 || this.plan.outsideNotes > 0)) {
       const shift = this.plan.semitones;
       const key = shift === 0 ? '原调' : (shift > 0 ? '升' : '降') + Math.abs(shift) + ' 个半音';
       return '练唱' + key + (this.plan.outsideNotes ? ' · 仍有 ' + this.plan.outsideNotes + ' 个音超出实测音域' : '');
@@ -366,7 +385,7 @@ struct ScorePage {
     this.stop();
     if (this.drill) {
       this.getUIContext().getRouter().replaceUrl({
-        url: 'pages/ResultPage', params: { drillJson: JSON.stringify(this.drill) }
+        url: 'pages/ResultPage', params: { drillJson: JSON.stringify(this.drill), originalJson: this.originalJson, keyLabel: this.originalLabel }
       }).catch(() => { this.message = '无法进入重练，请重试。'; });
       return;
     }
@@ -377,7 +396,7 @@ struct ScorePage {
     }
     this.getUIContext().getRouter().pushUrl({
       url: 'pages/ResultPage',
-      params: { practiceScore: score }
+      params: { practiceScore: score, keyLabel: this.keyLabel() }
     }).catch(() => { this.message = '无法打开练唱页面，请重试。'; });
   }
 
@@ -401,16 +420,17 @@ struct ScorePage {
     const high = levels.length ? levels[0] + 1 : 72;
     const low = levels.length ? levels[levels.length - 1] - 1 : 60;
     const yFor = (midi: number): number => 8 + (high - midi) * (height - 12) / (high - low);
-    ctx.fillStyle = '#F5EFFB';
+    ctx.fillStyle = '#F2FAF6';
     ctx.fillRect(left, 8, width, height);
-    ctx.font = '11px sans-serif';
+    ctx.font = '12vp sans-serif';
     for (let i = 0; i < levels.length; i += Math.max(1, Math.ceil(levels.length / 7))) {
       const y = yFor(levels[i]);
-      ctx.fillStyle = '#62596B';
+      ctx.fillStyle = '#576E64';
       ctx.fillText(noteName(levels[i]), 0, y + 4);
-      ctx.fillStyle = '#E5D9EE';
+      ctx.fillStyle = '#D7E9E1';
       ctx.fillRect(left, y, width, 1);
     }
+    let pitchedIndex = 0;
     for (let i = 0; i < score.events.length; i++) {
       const event = score.events[i];
       const x = left + width * event.start / score.duration;
@@ -420,111 +440,160 @@ struct ScorePage {
         ctx.fillRect(x, 8, span, height);
       }
       if (event.midi !== null) {
-        ctx.fillStyle = i === this.current ? '#087B66' : '#8055B5';
-        ctx.fillRect(x, yFor(event.midi) - 2, Math.max(1, span - 1), 4);
+        const focused = this.drill?.focus === pitchedIndex++;
+        if (focused) {
+          ctx.fillStyle = '#25E9A233';
+          ctx.fillRect(x, 8, span, height);
+        }
+        ctx.fillStyle = i === this.current ? '#087B66' : focused ? '#B96A12' : '#3BB98B';
+        ctx.fillRect(x, yFor(event.midi) - 3, Math.max(1, span - 2), 6);
       }
     }
-    ctx.fillStyle = '#62596B';
+    ctx.fillStyle = '#576E64';
     ctx.fillText('0 秒', left, height + 26);
     ctx.textAlign = 'right';
     ctx.fillText(score.duration.toFixed(2) + ' 秒', left + width, height + 26);
     ctx.textAlign = 'left';
   }
 
-  build() {
-    Scroll() {
-      Column({ space: 16 }) {
-        Button(this.drill ? '‹  返回原曲报告' : '‹  返回练习')
-          .height(44).fontSize(15).fontColor('#4D2C79').backgroundColor('#EDE3F9')
-          .onClick(() => { this.getUIContext().getRouter().back(); })
-        if (this.preset) {
-          Text(this.drill ? (this.drill.timingKind ? '节奏专项练习' : '错音专项练习') : '听标准音')
-            .fontSize(26).fontWeight(FontWeight.Bold).fontColor('#241938')
-          Text(this.drill ? '先听慢速示范，跟唱时留意片段中第 ' + (this.drill.focus + 1) + ' 个音。' :
-            '听清音高和节拍，再跟随轨道唱一遍。').fontSize(15).fontColor('#62596B')
-        } else {
-          Text('导入曲谱').fontSize(28).fontWeight(FontWeight.Bold).fontColor('#241938')
-          Text('选择单声部、固定速度的 MusicXML 片段。')
-            .fontSize(15).fontColor('#62596B')
-          Button('选择 MusicXML 文件').width('100%').height(48)
-            .backgroundColor('#563384').enabled(!this.busy)
-            .onClick(() => { this.load(false); })
-          Button('载入四拍示例').width('100%').height(44)
-            .backgroundColor('#EDE3F9').fontColor('#4D2C79').enabled(!this.busy)
-            .onClick(() => { this.load(true); })
-          Button(this.editing ? '收起简谱编辑' : '数字简谱 · 识别与编辑').width('100%').height(46)
-            .backgroundColor('#155D56').enabled(!this.busy && !this.playing)
-            .onClick(() => { this.editing = !this.editing; })
-          if (this.editing) {
-            Text('0 休止，- 延长一拍，/ 半拍，. 附点，单引号升八度，逗号降八度。支持 1=C 等调号。')
-              .fontSize(14).lineHeight(21).fontColor('#62596B')
-            TextArea({ text: this.numbers, placeholder: '例  1=C  1 1 5 5 | 6 6 5 -' }).height(86)
-              .backgroundColor('#FFFFFF').enabled(!this.busy && !this.playing)
-              .onChange((s: string) => { this.numbers = s; this.score = null; this.message = ''; })
-            Row({ space: 8 }) {
-              Text('BPM')
-              TextInput({ text: this.tempo }).width(90).type(InputType.Number).enabled(!this.busy && !this.playing)
-                .onChange((s: string) => { this.tempo = s; this.score = null; })
-              Button('解析简谱').layoutWeight(1).backgroundColor('#563384')
-                .enabled(!this.busy && !this.playing).onClick(() => this.parseNumbers())
-            }
-            Button('选择印刷简谱图片').width('100%').backgroundColor('#EDE3F9').fontColor('#4D2C79')
-              .enabled(!this.busy).onClick(() => this.load(false, true, true))
-            Text('仅识别单行印刷数字和可见符号。请校对高低音点、延音与减时线后确认。')
-              .fontSize(13).fontColor('#62596B')
-          } else {
-          Text('五线谱识别').fontSize(20).fontWeight(FontWeight.Bold).fontColor('#241938')
-          Text('选一行清晰的印刷高音谱。支持四分音符、四分休止符和临时升号，默认 120 BPM。')
-            .fontSize(14).fontColor('#62596B')
-          Button('选择曲谱图片').width('100%').height(44).backgroundColor('#563384')
-            .enabled(!this.busy).onClick(() => { this.load(false, true); })
-          Button('识别四拍示例图片').width('100%').height(44)
-            .backgroundColor('#EDE3F9').fontColor('#4D2C79').enabled(!this.busy)
-            .onClick(() => { this.load(true, true); })
-          }
-        }
-        if (this.score) {
-          Column({ space: 10 }) {
-            Text(this.score.title).fontSize(21).fontWeight(FontWeight.Bold).fontColor('#241938')
-            Text(this.score.bpm + ' BPM · ' + this.score.duration.toFixed(2) + ' 秒')
-              .fontSize(14).fontColor('#62596B')
-            Canvas(this.canvas).width('100%').height(190)
-              .onReady(() => this.draw())
-              .onSizeChange(() => this.draw())
-            Text(this.currentLabel()).fontSize(14).fontColor('#36554E')
-            if (this.fromImage) {
-              Text('校对识别结果').fontSize(17).fontWeight(FontWeight.Bold).fontColor('#241938')
-              ForEach(this.score.events, (event: ScoreEvent, index: number) => {
-                this.reviewEvent(event, index)
-              }, (event: ScoreEvent, index: number) => index + ':' + event.midi + ':' + event.start + ':' + event.end)
-              if (!this.confirmed) {
-                Button('确认识别结果').width('100%').height(44).backgroundColor('#563384')
-                  .onClick(() => this.confirmImage())
-              }
-            }
-            Button(this.playing ? '停止试听' : '试听标准音').width('100%').height(48)
-              .backgroundColor('#563384').enabled(!this.busy && this.confirmed)
-              .onClick(() => {
-                if (this.playing) {
-                  this.stop();
-                } else {
-                  this.play();
-                }
-              })
-            Button(this.drill ? '进入片段重练' : '用这份曲谱练唱').width('100%').height(48)
-              .backgroundColor('#EDE3F9').fontColor('#4D2C79').enabled(!this.busy && this.confirmed)
-              .onClick(() => this.openPractice())
-          }
-          .width('100%').alignItems(HorizontalAlign.Start).padding(15)
-          .borderRadius(18).backgroundColor('#FFFFFF')
-        }
-        if (this.message) {
-          Text(this.message).fontSize(14).fontColor('#8D343C')
+  private keyLabel(): string {
+    if (this.lesson || this.drill) return this.drill ? '专项慢练' : '今日计划';
+    if (!this.confirmed) return '原调校对';
+    const shift = this.original ? 0 : this.plan?.semitones ?? 0;
+    return shift === 0 ? '原调练唱' : '原调' + (shift > 0 ? '升高' : '降低') + Math.abs(shift) + ' 个半音';
+  }
+
+  private rangeLabel(): string {
+    const range = practiceRange.measured();
+    return range ? '本轮音域  ' + noteName(range.lowMidi) + ' – ' + noteName(range.highMidi) : '';
+  }
+
+  onBackPress(): boolean {
+    if (this.preset || (!this.score && !this.editing)) return false;
+    this.stop();
+    this.message = '';
+    this.original = false;
+    if (this.fromImage && this.confirmed) {
+      this.confirmed = false;
+      this.plan = undefined;
+      this.draw();
+    } else if (this.score) {
+      this.score = null;
+      this.plan = undefined;
+      this.fromImage = false;
+      this.confirmed = false;
+    } else {
+      this.editing = false;
+    }
+    this.scroll.scrollEdge(Edge.Top);
+    return true;
+  }
+
+  @Builder
+  sources() {
+    Column({ space: 12 }) {
+      practiceOption($r('app.media.ui_sheet'), 'MusicXML 文件', '未压缩单声部 · 固定速度 · ≤30 秒',
+        () => this.load(false))
+      practiceOption($r('app.media.ui_song'), '五线谱图片', '单行印刷高音谱，支持四分音符、四分休止符与临时升号',
+        () => this.load(false, true))
+      practiceOption($r('app.media.ui_scale'), '数字简谱', '手动输入或识别图片，可调速度',
+        () => { this.message = ''; this.editing = true; })
+    }.width('100%').enabled(!this.busy)
+    Column({ space: 10 }) {
+      Text('试试四拍示例').fontSize(17).fontWeight(FontWeight.Bold).fontColor(Palette.ink)
+      Text('同一段旋律，体验文件导入或图片校对。').fontSize(14).fontColor(Palette.muted)
+      Row({ space: 10 }) {
+        Button('载入曲谱').layoutWeight(1).backgroundColor(Color.White).fontColor(Palette.strong)
+          .onClick(() => this.load(true))
+        Button('识别图片').layoutWeight(1).backgroundColor(Color.White).fontColor(Palette.strong)
+          .onClick(() => this.load(true, true))
+      }.width('100%')
+    }.alignItems(HorizontalAlign.Start).padding(18).backgroundColor('#DBF3E7').borderRadius(18).enabled(!this.busy)
+  }
+
+  @Builder
+  numbersEditor() {
+    Text('0 休止，- 延长一拍，/ 半拍，. 附点，单引号升八度，逗号降八度。支持 1=C 等调号。')
+      .fontSize(14).lineHeight(21).fontColor('#576E64')
+    TextArea({ text: this.numbers, placeholder: '例  1=C  1 1 5 5 | 6 6 5 -' }).height(86)
+      .backgroundColor('#FFFFFF').enabled(!this.busy && !this.playing)
+      .onChange((s: string) => { this.numbers = s; this.score = null; this.message = ''; })
+    Row({ space: 8 }) {
+      Text('BPM')
+      TextInput({ text: this.tempo }).width(90).type(InputType.Number).enabled(!this.busy && !this.playing)
+        .onChange((s: string) => { this.tempo = s; this.score = null; })
+      Button('解析简谱').layoutWeight(1).backgroundColor('#007A4B')
+        .enabled(!this.busy && !this.playing).onClick(() => this.parseNumbers())
+    }
+    Button('选择印刷简谱图片').width('100%').backgroundColor('#E0F5EB').fontColor('#007A4B')
+      .enabled(!this.busy).onClick(() => this.load(false, true, true))
+    Text('仅识别单行印刷数字和可见符号。请校对高低音点、延音与减时线后确认。')
+      .fontSize(13).fontColor('#576E64')
+  }
+
+  @Builder
+  preview(score: ImportedScore) {
+    ScoreHeading({ title: score.title, bpm: score.bpm, duration: score.duration, keyLabel: this.keyLabel() })
+    if (this.drill) {
+      Text('橙色为片段第 ' + (this.drill.focus + 1) + ' 音，先听示范，再跟唱。').fontColor(Palette.muted).fontSize(15)
+    }
+    Column({ space: 12 }) {
+      Text('旋律走向').fontWeight(FontWeight.Bold).fontSize(17).fontColor(Palette.ink)
+      Canvas(this.canvas).width('100%').height(170).onReady(() => this.draw()).onSizeChange(() => this.draw())
+      Text(this.currentLabel()).fontSize(14).fontColor(Palette.strong)
+      if (this.confirmed) {
+        Progress({ value: this.elapsedMs, total: score.duration * 1000, type: ProgressType.Linear })
+          .width('100%').color(Palette.green).backgroundColor('#DCEFE5')
+        Button(this.playing ? '停止试听' : '试听标准音').width('100%').height(46)
+          .backgroundColor(Palette.tint).fontColor(Palette.strong).enabled(!this.busy)
+          .onClick(() => { if (this.playing) this.stop(); else this.play(); })
+      }
+    }.alignItems(HorizontalAlign.Start).width('100%').padding(16).backgroundColor(Color.White).borderRadius(18)
+    if (!this.confirmed) {
+      Column({ space: 12 }) {
+        Text('逐音校对').fontSize(17).fontWeight(FontWeight.Bold).fontColor(Palette.ink)
+        ForEach(score.events, (event: ScoreEvent, index: number) => {
+          this.reviewEvent(event, index)
+        }, (event: ScoreEvent, index: number) => index + ':' + event.midi + ':' + event.start + ':' + event.end)
+      }.width('100%').alignItems(HorizontalAlign.Start).padding(14).backgroundColor(Color.White).borderRadius(18)
+      Button('确认曲谱').width('100%').height(48).backgroundColor(Palette.strong)
+        .onClick(() => this.confirmImage())
+    } else {
+      if (this.plan && this.rangeLabel()) {
+        Text(this.rangeLabel()).fontSize(14).fontColor(Palette.muted)
+        if (this.plan.semitones !== 0) {
+          Button(this.original ? '使用推荐练唱调' : '切换到原调').width('100%')
+            .backgroundColor(Color.White).fontColor(Palette.strong).enabled(!this.playing)
+            .onClick(() => { this.original = !this.original; this.draw(); })
         }
       }
-      .width('100%').constraintSize({ maxWidth: 480 }).alignItems(HorizontalAlign.Start)
-      .padding({ left: 22, right: 22, top: 26, bottom: 28 })
+      Button(this.drill ? '进入专项慢练' : '开始练唱  →').width('100%').height(50)
+        .backgroundColor(Palette.strong).enabled(!this.busy).onClick(() => this.openPractice())
+      if (this.fromImage) {
+        Button('重新校对').fontColor(Palette.strong).backgroundColor(Color.Transparent)
+          .onClick(() => { this.onBackPress(); })
+      }
     }
-    .width('100%').height('100%').align(Alignment.Top).backgroundColor('#F8F5EF')
+  }
+
+  build() {
+    Scroll(this.scroll) {
+      Column({ space: 16 }) {
+        Text('‹  返回').height(44).fontSize(16).fontColor(Palette.strong)
+          .onClick(() => { if (!this.onBackPress()) this.getUIContext().getRouter().back(); })
+        Text(this.score ? (this.confirmed ? '曲谱准备' : '校对曲谱') : this.editing ? '数字简谱' : '导入曲谱')
+          .fontSize(26).fontWeight(FontWeight.Bold).fontColor(Palette.ink)
+        if (this.score) {
+          this.preview(this.score)
+        } else if (this.editing) {
+          this.numbersEditor()
+        } else {
+          this.sources()
+        }
+        if (this.busy) { Text('正在读取曲谱…').fontColor(Palette.muted).fontSize(14) }
+        if (this.message) { Text(this.message).fontSize(14).fontColor('#8D343C') }
+      }.width('100%').constraintSize({ maxWidth: 520 }).alignItems(HorizontalAlign.Start)
+      .padding({ left: 16, right: 16, top: 10, bottom: 28 })
+    }.width('100%').height('100%').align(Alignment.Top).backgroundColor(Palette.page).scrollBar(BarState.Off)
   }
 }

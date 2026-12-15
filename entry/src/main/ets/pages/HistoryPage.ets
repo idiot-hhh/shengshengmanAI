@@ -1,3 +1,4 @@
+import { Palette } from '../components/PracticeNav';
 import { common } from '@kit.AbilityKit';
 import { noteName } from '../model/DemoSong';
 import { practiceHistory, HistoryPageData } from '../model/HistoryStore';
@@ -12,6 +13,14 @@ function dateLabel(at: number): string {
   const date = new Date(at);
   return date.getFullYear() + '.' + pad(date.getMonth() + 1) + '.' + pad(date.getDate()) +
     '  ' + pad(date.getHours()) + ':' + pad(date.getMinutes());
+}
+
+function groupDay(at: number): string {
+  const day = dateLabel(at).slice(0, 10);
+  const now = new Date();
+  if (day === dateLabel(now.getTime()).slice(0, 10)) return '今天';
+  now.setDate(now.getDate() - 1);
+  return day === dateLabel(now.getTime()).slice(0, 10) ? '昨天' : day;
 }
 
 function elapsed(ms: number): string {
@@ -44,10 +53,12 @@ function describe(note: ArchivedNote): string {
   return parts.join(' · ');
 }
 
-@Entry
 @Component
-struct HistoryPage {
-  @State private imported: boolean = false;
+export struct HistoryPage {
+  @Link @Watch('reload') entryId: string;
+  @Prop @Watch('reload') epoch: number;
+  @Link imported: boolean;
+  practice: () => void = () => {};
   @State private page: HistoryPageData = { rows: [], total: 0, days: 0, durationMs: 0 };
   @State private selected: PracticeEntry | undefined = undefined;
   @State private trend: PracticeSummary[] = [];
@@ -61,9 +72,13 @@ struct HistoryPage {
     return this.getUIContext().getHostContext() as common.UIAbilityContext;
   }
 
-  onPageShow(): void {
-    if (this.selected) {
-      this.open(this.selected.summary.id);
+  aboutToAppear(): void {
+    this.reload();
+  }
+
+  private reload(): void {
+    if (this.entryId) {
+      this.open(this.entryId);
     } else {
       this.refresh(this.imported);
     }
@@ -71,14 +86,6 @@ struct HistoryPage {
 
   aboutToDisappear(): void {
     this.revision++;
-  }
-
-  onBackPress(): boolean {
-    if (!this.selected) {
-      return false;
-    }
-    this.refresh(this.imported);
-    return true;
   }
 
   private async refresh(imported: boolean, more: boolean = false): Promise<void> {
@@ -89,6 +96,7 @@ struct HistoryPage {
     this.selected = undefined;
     this.imported = imported;
     if (!more) {
+      this.trend = [];
       this.page = { rows: [], total: 0, days: 0, durationMs: 0 };
       this.scroller.scrollEdge(Edge.Top);
     }
@@ -99,6 +107,10 @@ struct HistoryPage {
           next.rows = this.page.rows.concat(next.rows);
         }
         this.page = next;
+        if (!more && next.rows.length > 0) {
+          const series = await practiceHistory.trend(this.host(), next.rows[0].id);
+          if (request === this.revision) this.trend = series;
+        }
       }
     } catch (_) {
       if (request === this.revision) {
@@ -114,6 +126,7 @@ struct HistoryPage {
   private async open(id: string): Promise<void> {
     const request = ++this.revision;
     this.busy = true;
+    this.trend = [];
     this.confirming = false;
     this.message = '';
     try {
@@ -145,7 +158,7 @@ struct HistoryPage {
     try {
       await practiceHistory.remove(this.host(), id);
       if (request === this.revision) {
-        this.refresh(this.imported);
+        this.entryId = '';
       }
     } catch (_) {
       if (request === this.revision) {
@@ -172,54 +185,79 @@ struct HistoryPage {
   }
 
   @Builder
+  stat(value: string, title: string) {
+    Column({ space: 6 }) {
+      Text(value).fontSize(19).fontWeight(FontWeight.Bold).fontColor(Color.White).textAlign(TextAlign.Center)
+      Text(title).fontSize(13).fontColor('#C4EFDA')
+    }.layoutWeight(1)
+  }
+
+  @Builder
   listContent() {
     Row({ space: 10 }) {
       Button('我的练习').layoutWeight(1).height(42).fontSize(15)
-        .fontColor(this.imported ? '#4D2C79' : '#FFFFFF').backgroundColor(this.imported ? '#EDE3F9' : '#563384')
+        .fontColor(this.imported ? Palette.strong : '#FFFFFF').backgroundColor(this.imported ? Palette.tint : Palette.strong)
         .onClick(() => this.refresh(false))
       Button('导入分析').layoutWeight(1).height(42).fontSize(15)
-        .fontColor(this.imported ? '#FFFFFF' : '#4D2C79').backgroundColor(this.imported ? '#563384' : '#EDE3F9')
+        .fontColor(this.imported ? '#FFFFFF' : Palette.strong).backgroundColor(this.imported ? Palette.strong : Palette.tint)
         .onClick(() => this.refresh(true))
     }.width('100%')
     if (this.page.total > 0) {
-      Column({ space: 7 }) {
-        Text(this.imported ? '单独统计，不计入麦克风练习' : '累计练习 ' + this.page.days + ' 天')
-          .fontSize(14).fontColor('#E9DDFB')
-        Text(this.page.total + ' 次  ·  ' + elapsed(this.page.durationMs))
-          .fontSize(23).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
-      }.width('100%').alignItems(HorizontalAlign.Start).padding(18).backgroundColor('#352064').borderRadius(18)
-      ForEach(this.page.rows, (item: PracticeSummary) => {
-        Column({ space: 6 }) {
-          Text(dateLabel(item.atMs) + '  ·  ' + item.kind).fontSize(13).fontColor('#62596B')
-          Text(item.title).fontSize(18).fontWeight(FontWeight.Bold).fontColor('#241938')
-          Text(metrics(item) + '    ›').fontSize(15).fontColor('#155D56')
+      Row({ space: 6 }) {
+        this.stat(this.page.days + ' 天', this.imported ? '分析天数' : '练习天数')
+        this.stat(this.page.total + ' 次', this.imported ? '导入次数' : '练习次数')
+        this.stat(elapsed(this.page.durationMs), '累计时长')
+      }.width('100%').padding({ top: 20, bottom: 20, left: 8, right: 8 })
+      .linearGradient({ angle: 120, colors: [['#093E36', 0], ['#087657', 1]] }).borderRadius(18)
+      if (this.trend.length > 0) {
+        HistoryTrend({ items: this.trend })
+      }
+      ForEach(this.page.rows, (item: PracticeSummary, i: number) => {
+        if (i === 0 || groupDay(item.atMs) !== groupDay(this.page.rows[i - 1].atMs)) {
+          Text(groupDay(item.atMs)).fontSize(17).fontWeight(FontWeight.Bold).fontColor(Palette.ink)
         }
-        .width('100%').alignItems(HorizontalAlign.Start).padding(16).backgroundColor('#FFFFFF').borderRadius(16)
-        .onClick(() => this.open(item.id))
+        Row({ space: 10 }) {
+          Column({ space: 5 }) {
+            Text(item.title).fontSize(17).fontWeight(FontWeight.Bold).fontColor(Palette.ink)
+            Text(dateLabel(item.atMs).slice(-5) + '  ·  ' + item.kind + '  ·  ' + elapsed(item.durationMs))
+              .fontSize(13).fontColor(Palette.muted)
+            Text(metrics(item)).fontSize(15).fontColor(Palette.strong)
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          Text('›').fontSize(24).fontColor(Palette.strong)
+        }.width('100%').padding(16).backgroundColor(Color.White).borderRadius(16)
+        .onClick(() => { this.entryId = item.id; })
       }, (item: PracticeSummary) => item.id)
       if (this.page.rows.length < this.page.total) {
         Button('查看更多').enabled(!this.busy).onClick(() => this.refresh(this.imported, true))
-          .width('100%').fontColor('#4D2C79').backgroundColor('#EDE3F9')
+          .width('100%').fontColor(Palette.strong).backgroundColor(Palette.tint)
       }
     } else if (!this.busy && !this.message) {
-      Text(this.imported ? '导入练唱 WAV 并完成分析后，可在这里回看。' :
-        '还没有练习记录。完成一次实时跟唱，或分析自己的音阶录音后，再来看看。')
-        .width('100%').fontSize(16).lineHeight(25).padding(18).fontColor('#352064')
-        .backgroundColor('#FFFFFF').borderRadius(16)
+      Column({ space: 12 }) {
+        Image($r('app.media.ui_record')).width(60).height(60).padding(16)
+          .backgroundColor(Color.White).borderRadius(22)
+        Text(this.imported ? '暂无导入记录' : '还没有练习记录').fontSize(20).fontWeight(FontWeight.Bold).fontColor(Palette.ink)
+        Text(this.imported ? '导入 WAV 并完成分析后，在这里回看结果。' : '完成一次跟唱或音阶录音分析，就能在这里看到自己的进步。')
+          .fontSize(15).lineHeight(23).fontColor(Palette.muted).textAlign(TextAlign.Center)
+        Button('去练习  →').backgroundColor(Palette.strong).padding({ left: 22, right: 22 }).onClick(() => this.practice())
+      }.width('100%').padding(28).borderRadius(20)
+      .linearGradient({ angle: 145, colors: [['#D7F3E6', 0], ['#FFFFFF', 1]] })
     }
-    Text('仅在本机保存练习摘要和逐音结果。内置合成测试不会入档。')
-      .fontSize(13).lineHeight(20).fontColor('#62596B')
+    Text(this.imported ? '导入分析单独统计，不计入计划和成就。' : '仅在本机保存摘要和逐音结果。内置合成测试不会入档。')
+      .fontSize(13).lineHeight(20).fontColor(Palette.muted)
   }
 
   @Builder
   detail(entry: PracticeEntry) {
     Column({ space: 8 }) {
       Text(dateLabel(entry.summary.atMs) + '  ·  ' + (entry.summary.imported ? '导入分析' : entry.summary.kind))
-        .fontSize(13).fontColor('#E9DDFB')
+        .fontSize(13).fontColor(Palette.tint)
       Text(entry.summary.title).fontSize(23).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
       Text(metrics(entry.summary)).fontSize(18).fontColor('#F5D99E')
       Text(entry.summary.bpm + ' BPM  ·  ' + elapsed(entry.summary.durationMs))
-        .fontSize(14).fontColor('#E9DDFB')
+        .fontSize(14).fontColor(Palette.tint)
+      if (entry.summary.coverage !== undefined) {
+        Text('覆盖率 ' + entry.summary.coverage + '%').fontSize(14).fontColor(Color.White)
+      }
       if (entry.summary.game) {
         Text('积分 ' + entry.summary.game.points + ' / ' + entry.summary.game.count * 100 +
           '  ·  最长连击 ' + entry.summary.game.best).fontSize(14).fontColor('#FFFFFF')
@@ -228,9 +266,10 @@ struct HistoryPage {
         Text('实测音域 ' + noteName(entry.summary.range.lowMidi) + '–' + noteName(entry.summary.range.highMidi))
           .fontSize(15).fontColor('#FFFFFF')
       }
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(18).backgroundColor('#352064').borderRadius(18)
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(18).backgroundColor('#104E3B').borderRadius(18)
     HistoryTrend({ items: this.trend })
     Column({ space: 6 }) {
+      Text('练习反馈').fontWeight(FontWeight.Bold).fontColor(Palette.ink)
       Text(entry.observation).fontSize(16).lineHeight(23).fontColor('#15372D')
       if (entry.exercise) {
         Text(entry.exercise).fontSize(14).lineHeight(22).fontColor('#31554A')
@@ -239,57 +278,61 @@ struct HistoryPage {
         Text(entry.comparison).fontSize(14).lineHeight(22).fontColor('#155D56')
       }
     }.width('100%').alignItems(HorizontalAlign.Start).padding(16).backgroundColor('#E1F2EB').borderRadius(16)
-    Button('再练一次').width('100%').backgroundColor('#563384').enabled(!this.busy)
+    Button('再练一次').width('100%').backgroundColor(Palette.strong).enabled(!this.busy)
       .onClick(() => this.repeat(entry))
     Column({ space: 10 }) {
-      Text('逐音记录').fontSize(17).fontWeight(FontWeight.Bold).fontColor('#241938')
+      Text('逐音记录').fontSize(17).fontWeight(FontWeight.Bold).fontColor(Palette.ink)
       ForEach(entry.notes, (note: ArchivedNote, index: number) => {
-        Text((index + 1) + '. ' + noteName(note.midi) + '    ' + describe(note))
-          .fontSize(14).lineHeight(21).fontColor('#45365D')
+        Row({ space: 8 }) {
+          Text((index + 1) + '  ' + noteName(note.midi)).fontSize(14).fontWeight(FontWeight.Bold)
+            .fontColor(Palette.strong).width(70)
+          Text(describe(note)).layoutWeight(1).fontSize(14).lineHeight(21).fontColor(Palette.ink)
+        }.width('100%')
       }, (_note: ArchivedNote, index: number) => entry.summary.id + '-' + index)
     }.width('100%').alignItems(HorizontalAlign.Start).padding(16).backgroundColor('#FFFFFF').borderRadius(16)
     if (this.confirming) {
       Text('删除后这条记录将从统计中移除，无法恢复。原录音不受影响。').fontSize(14).fontColor('#8D343C')
       Row({ space: 10 }) {
-        Button('取消').layoutWeight(1).backgroundColor('#EDE3F9').fontColor('#4D2C79')
+        Button('取消').layoutWeight(1).backgroundColor(Palette.tint).fontColor(Palette.strong)
           .onClick(() => { this.confirming = false; })
         Button('确认删除').layoutWeight(1).backgroundColor('#8D343C').enabled(!this.busy)
           .onClick(() => this.remove(entry.summary.id))
       }
     } else {
-      Button('删除本条记录').fontColor('#8D343C').backgroundColor('#F8F5EF')
+      Button('删除本条记录').fontColor('#8D343C').backgroundColor('#F5F5F7')
         .onClick(() => { this.confirming = true; })
     }
   }
 
   build() {
-    Column({ space: 12 }) {
-      Row({ space: 12 }) {
-        Button('‹ 返回').height(40).fontSize(15).backgroundColor('#EDE3F9').fontColor('#4D2C79')
-          .onClick(() => {
-            if (!this.onBackPress()) {
-              this.getUIContext().getRouter().back();
-            }
-          })
-        Text(this.selected ? '练习详情' : '练习历史').fontSize(22).fontWeight(FontWeight.Bold).fontColor('#241938')
-      }.width('100%')
-      if (this.message) {
-        Text(this.message).fontSize(14).fontColor('#8D343C')
-      }
-      if (this.busy) {
-        Text('正在读取记录…').fontSize(14).fontColor('#62596B')
-      }
-      Scroll(this.scroller) {
-        Column({ space: 14 }) {
-          if (this.selected) {
-            this.detail(this.selected)
-          } else {
-            this.listContent()
+    Column() {
+      Column({ space: 12 }) {
+        Row({ space: 12 }) {
+          if (this.entryId) {
+            Button('‹ 返回').height(40).fontSize(15).backgroundColor(Palette.tint).fontColor(Palette.strong)
+              .onClick(() => { this.entryId = ''; })
           }
-        }.width('100%').padding({ bottom: 26 }).alignItems(HorizontalAlign.Start)
-      }.width('100%').layoutWeight(1).align(Alignment.Top)
-    }
-    .width('100%').height('100%').constraintSize({ maxWidth: 480 })
-    .padding({ left: 22, right: 22, top: 20 }).backgroundColor('#F8F5EF')
+          Text(this.entryId ? '练习详情' : '记录').fontSize(this.entryId ? 22 : 28).fontWeight(FontWeight.Bold).fontColor(Palette.ink)
+        }.width('100%')
+        if (this.message) {
+          Text(this.message).fontSize(14).fontColor('#8D343C')
+          Button('重新加载').backgroundColor(Palette.strong).onClick(() => this.reload())
+        }
+        if (this.busy) {
+          Text('正在读取记录…').fontSize(14).fontColor(Palette.muted)
+        }
+        Scroll(this.scroller) {
+          Column({ space: 14 }) {
+            if (this.selected) {
+              this.detail(this.selected)
+            } else if (!this.entryId) {
+              this.listContent()
+            }
+          }.width('100%').padding({ bottom: 26 }).alignItems(HorizontalAlign.Start)
+        }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
+      }
+      .width('100%').layoutWeight(1).constraintSize({ maxWidth: 520 })
+      .padding({ left: 16, right: 16, top: 18 })
+    }.width('100%').height('100%').backgroundColor(Palette.page)
   }
 }

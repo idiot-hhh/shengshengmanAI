@@ -4,17 +4,19 @@ import { noteName } from '../model/DemoSong';
 @Component
 export struct AnalysisChart {
   @Require @Prop @Watch('draw') result: AnalysisResult;
+  @Prop details: boolean = false;
+  @Prop sample: boolean = false;
   private context: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
 
   private draw(): void {
     const ctx = this.context;
-    const left = 35;
+    const left = 40;
     const width = ctx.width - left - 8;
     if (width <= 0) {
       return;
     }
     ctx.clearRect(0, 0, ctx.width, ctx.height);
-    ctx.font = '11px sans-serif';
+    ctx.font = '11vp sans-serif';
     const duration = this.result.duration;
     const pitchTop = 24;
     const pitchHeight = 112;
@@ -38,12 +40,12 @@ export struct AnalysisChart {
     high = Math.ceil(high) + 1;
     const yPitch = (midi: number): number => pitchTop + (high - midi) * pitchHeight / (high - low);
     const xTime = (time: number): number => left + width * time / duration;
-    ctx.fillStyle = '#F6F0FC';
+    ctx.fillStyle = '#F6FAF8';
     ctx.fillRect(left, pitchTop, width, pitchHeight);
-    ctx.fillRect(left, waveTop, width, waveHeight);
-    ctx.fillStyle = '#211333';
-    ctx.fillRect(left, specTop, width, specHeight);
-    ctx.strokeStyle = '#DDD3E8';
+    if (this.details) ctx.fillRect(left, waveTop, width, waveHeight);
+    ctx.fillStyle = '#0D302D';
+    if (this.details) ctx.fillRect(left, specTop, width, specHeight);
+    ctx.strokeStyle = '#DFE9E4';
     ctx.lineWidth = 1;
     const step = Math.max(1, Math.ceil((high - low) / 6));
     for (let midi = low; midi <= high; midi += step) {
@@ -52,26 +54,28 @@ export struct AnalysisChart {
       ctx.moveTo(left, y);
       ctx.lineTo(left + width, y);
       ctx.stroke();
-      ctx.fillStyle = '#62596B';
+      ctx.fillStyle = '#546960';
       ctx.fillText(noteName(midi), 0, y + 4);
     }
-    ctx.strokeStyle = '#8055B5';
+    ctx.strokeStyle = '#A0A4AB';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    for (const note of this.result.notes) {
+      ctx.moveTo(xTime(note.start), yPitch(note.midi));
+      ctx.lineTo(xTime(note.end), yPitch(note.midi));
+    }
+    ctx.stroke();
+    ctx.strokeStyle = '#009D60';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    this.result.notes.forEach((note, i) => {
-      if (i === 0 || note.start - this.result.notes[i - 1].end > 0.0001) {
-        ctx.moveTo(xTime(note.start), yPitch(note.midi));
-      } else {
-        ctx.lineTo(xTime(note.start), yPitch(note.midi));
-      }
-      ctx.lineTo(xTime(note.end), yPitch(note.midi));
-    });
-    ctx.stroke();
-    ctx.strokeStyle = '#087B66';
-    ctx.beginPath();
     let connected = false;
+    let index = 0;
     for (const point of this.result.pitch) {
-      if (point.midi === null) {
+      while (index < this.result.notes.length && this.result.notes[index].end <= point.time) {
+        const end = this.result.notes[index++].end;
+        if (index < this.result.notes.length && this.result.notes[index].start > end + 0.0001) connected = false;
+      }
+      if (index >= this.result.notes.length || point.time < this.result.notes[index].start || point.midi === null) {
         connected = false;
       } else {
         const x = xTime(point.time);
@@ -86,6 +90,10 @@ export struct AnalysisChart {
     }
     ctx.stroke();
 
+    if (!this.details) {
+      this.timeAxis(left, width, duration, 156);
+      return;
+    }
     const waveform = this.result.waveform;
     const middle = waveTop + waveHeight / 2;
     ctx.strokeStyle = '#087B66';
@@ -99,41 +107,47 @@ export struct AnalysisChart {
     ctx.stroke();
 
     const spectrum = this.result.spectrum;
-    const colors: string[] = ['#211333', '#3D2468', '#62408B', '#9054A3', '#C56FA4',
-      '#EB9B8E', '#F7C783', '#FFEDB6'];
+    const colors: string[] = ['#0D302D', '#10483E', '#146753', '#209677', '#5AC29C',
+      '#A8EABB', '#F7C783', '#FFEDB6'];
     for (let i = 0; i < spectrum.length; i++) {
       const column = spectrum[i];
       const cell = specHeight / column.length;
       for (let band = 0; band < column.length; band++) {
         ctx.fillStyle = colors[Math.round(column[band] * (colors.length - 1))];
-        ctx.fillRect(xTime(0.022 + i * 0.02), specTop + specHeight - (band + 1) * cell,
+        ctx.fillRect(xTime(0.032 + i * 0.02), specTop + specHeight - (band + 1) * cell,
           width * 0.02 / duration + 0.25, cell + 0.25);
       }
     }
-    ctx.fillStyle = '#241938';
+    ctx.fillStyle = '#122C26';
     ctx.fillText('音高', left, 13);
     ctx.fillText('波形', left, waveTop - 7);
     ctx.fillText('频谱', left, specTop - 7);
-    ctx.fillStyle = '#62596B';
+    ctx.fillStyle = '#546960';
     ctx.fillText('4 kHz', 0, specTop + 8);
     ctx.fillText('0 Hz', 0, specTop + specHeight);
-    ctx.fillText('0 秒', left, 339);
+    this.timeAxis(left, width, duration, 339);
+  }
+
+  private timeAxis(left: number, width: number, duration: number, y: number): void {
+    const ctx = this.context;
+    ctx.fillStyle = '#546960';
+    ctx.fillText('0 秒', left, y);
     ctx.textAlign = 'center';
-    ctx.fillText((duration / 2).toFixed(2) + ' 秒', left + width / 2, 339);
+    ctx.fillText((duration / 2).toFixed(2) + ' 秒', left + width / 2, y);
     ctx.textAlign = 'right';
-    ctx.fillText(duration.toFixed(2) + ' 秒', left + width, 339);
+    ctx.fillText(duration.toFixed(2) + ' 秒', left + width, y);
     ctx.textAlign = 'left';
   }
 
   build() {
     Column({ space: 10 }) {
-      Text('音频可视化').fontSize(19).fontWeight(FontWeight.Bold).fontColor('#241938')
+      Text(this.details ? '详细分析' : '音高对比').fontSize(19).fontWeight(FontWeight.Bold).fontColor('#122C26')
       Row({ space: 14 }) {
-        Text('━ 标准音高').fontSize(13).fontColor('#8055B5')
-        Text('━ 样本音高').fontSize(13).fontColor('#087B66')
+        Text('━ 标准音高').fontSize(13).fontColor('#67736E')
+        Text(this.sample ? '━ 示例音高' : '━ 我的音高').fontSize(13).fontColor('#087B66')
       }
       Canvas(this.context)
-        .width('100%').height(348)
+        .width('100%').height(this.details ? 348 : 166)
         .onReady(() => this.draw())
         .onSizeChange(() => this.draw())
     }

@@ -55,6 +55,9 @@ export function createDrill(score: ImportedScore, number: number, before: number
 }
 
 export function compareFocus(drill: FocusDrill, result: AnalysisResult, source: string): string {
+  if (drill.timingKind && !result.rhythm) {
+    return '暂无有效节奏数据，无法比较本次节奏偏差。';
+  }
   if (drill.timingKind && result.rhythm) {
     const timing = result.rhythm.notes[drill.focus];
     const onset = drill.timingKind === 'rhythm';
